@@ -1,0 +1,75 @@
+name: Atto far-overflow timer parity
+on:
+  push:
+    branches: [ci/atto-timer-java-current-20261128]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {repo: atto-source.java, sha: 371850ab6aed33d39818332ecf2bebcb7675e320, base: a5df283759843001b8d456d84f1c460f075d5e1f, suite: java}
+    env:
+      REPO: ${{ matrix.repo }}
+      SHA: ${{ matrix.sha }}
+      BASE: ${{ matrix.base }}
+      SUITE: ${{ matrix.suite }}
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_NOSYSTEM: '1'
+      GIT_CONFIG_GLOBAL: /dev/null
+    steps:
+      - name: Fetch and verify exact public revisions
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 "https://github.com/atto-lang/$REPO.git" "$SHA" "$BASE"
+          git checkout --detach "$SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')"
+          git diff --exit-code HEAD --
+          git rev-parse HEAD 'HEAD^{tree}'
+      - name: Execute corrected timer implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/source"
+          if [[ "$SUITE" == llvm ]]; then
+            for cc in gcc clang; do
+              for opt in 1 2; do
+                "$cc" -std=c11 -D_POSIX_C_SOURCE=200809L -O"$opt" -g -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Isrc/main/cpp tests/native_timer_wheel_test.c src/main/cpp/oreslang/runtime/NativeTimerWheel.c src/main/cpp/oreslang/runtime/NativeTimerDriver.c -o "$RUNNER_TEMP/timer"
+                ASAN_OPTIONS=abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 120 "$RUNNER_TEMP/timer"
+              done
+            done
+          else
+            export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"
+            mvn -B -Dtest=OresTimerWheelTest,OresTimersTest,ExecutionAffineSleepRuntimeTest -Dsurefire.failIfNoSpecifiedTests=true test
+          fi
+          git diff --exit-code HEAD --
+      - name: Old implementation must fail the new regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/source"
+          if [[ "$SUITE" == llvm ]]; then
+            git show "$BASE:src/main/cpp/oreslang/runtime/NativeTimerWheel.c" > "$RUNNER_TEMP/old-wheel.c"
+            gcc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Wpedantic -Werror -pthread -Isrc/main/cpp tests/native_timer_wheel_test.c "$RUNNER_TEMP/old-wheel.c" src/main/cpp/oreslang/runtime/NativeTimerDriver.c -o "$RUNNER_TEMP/old-timer"
+            rc=0
+            timeout 20 "$RUNNER_TEMP/old-timer" > "$RUNNER_TEMP/negative.log" 2>&1 || rc=$?
+            cat "$RUNNER_TEMP/negative.log"
+            test "$rc" = 1
+            grep -F 'ores_timer_wheel_next_deadline_ns(&w) == (UINT64_C(1) << 60)' "$RUNNER_TEMP/negative.log"
+          else
+            export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"
+            git show "$BASE:src/main/java/dev/oreslang/runtime/OresTimerWheel.java" > src/main/java/dev/oreslang/runtime/OresTimerWheel.java
+            rc=0
+            mvn -B '-Dtest=OresTimerWheelTest#farOverflowSkipsEmptyEpochsAndReservesSentinel+cancellationOfEarliestOverflowEpochUpdatesNextDeadline+generationExhaustionRetiresSlotsAndSentinelDoesNotConsumeCapacity' -Dsurefire.failIfNoSpecifiedTests=true test > "$RUNNER_TEMP/negative.log" 2>&1 || rc=$?
+            tail -80 "$RUNNER_TEMP/negative.log"
+            test "$rc" = 1
+            grep -E 'Tests run: 3, Failures: 3, Errors: 0' "$RUNNER_TEMP/negative.log"
+            grep -F 'farOverflowSkipsEmptyEpochsAndReservesSentinel' "$RUNNER_TEMP/negative.log"
+          fi
+          echo "ATTO_TIMER_OLD_WHEEL_REGRESSION_CONFIRMED $SUITE"
