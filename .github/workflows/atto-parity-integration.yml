@@ -1,0 +1,71 @@
+name: Atto parity integration retest
+on:
+  push:
+    branches: [ci/atto-parity-20261128-1729]
+permissions: {}
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [rust-dimensions, js-dimensions, rust-merged, cranelift-merged, java-timer, borrow-model]
+    env:
+      SUITE: ${{ matrix.suite }}
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_NOSYSTEM: '1'
+      GIT_CONFIG_GLOBAL: /dev/null
+    steps:
+      - name: Execute exact public source tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          fetch_exact() {
+            local repo="$1" sha="$2" dir="$3"
+            git init -q "$dir"
+            git -C "$dir" -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 "https://github.com/atto-lang/$repo.git" "$sha"
+            git -C "$dir" checkout --detach FETCH_HEAD
+            test "$(git -C "$dir" rev-parse HEAD)" = "$sha"
+            test "$(git -C "$dir" write-tree)" = "$(git -C "$dir" rev-parse 'HEAD^{tree}')"
+            git -C "$dir" diff --exit-code HEAD --
+            git -C "$dir" rev-parse HEAD 'HEAD^{tree}'
+          }
+          case "$SUITE" in
+            rust-dimensions)
+              fetch_exact atto-source.rs a6f0df83d890acc9809b6803f9e5d15411aa63b8 rust
+              fetch_exact atto-platform-conformance 733ef732c5ee93396f11211ed8410d8d25ff33df conf
+              (cd rust && cargo build --locked --bin attoc && cargo test --locked --test denote_scalar_types)
+              (cd conf && node --test tests/verified-core-quantity-expansion.test.mjs && ATTO_VERIFIED_COMPOUND_DIMENSIONS=1 node bin/verify-verified-core-quantities-rust.mjs "$RUNNER_TEMP/rust/target/debug/attoc")
+              ;;
+            js-dimensions)
+              fetch_exact atto-source.js 1e62a10bfc35883e962cbcd359520d6252b494f0 js
+              fetch_exact atto-platform-conformance 733ef732c5ee93396f11211ed8410d8d25ff33df conf
+              (cd conf && node --test tests/verified-core-quantity-expansion.test.mjs && ATTO_VERIFIED_COMPOUND_DIMENSIONS=1 node bin/verify-verified-core-quantities-js.mjs "$RUNNER_TEMP/js")
+              ;;
+            rust-merged)
+              fetch_exact atto-source.rs c4dc508379b7420c50fc9f90533cf0570f81fe37 rust
+              (cd rust && cargo test --locked --test denote_scalar_types)
+              ;;
+            cranelift-merged)
+              fetch_exact atto-source.cranelift bcaa18ac31e923508e01893ca2e5e35d5fc20cd2 cranelift
+              (cd cranelift && cargo test --locked --test named_recursive_native)
+              ;;
+            java-timer)
+              fetch_exact atto-source.java a5df283759843001b8d456d84f1c460f075d5e1f java
+              export JAVA_HOME="$JAVA_HOME_21_X64"; export PATH="$JAVA_HOME/bin:$PATH"
+              cd java
+              for attempt in 1 2 3; do
+                if mvn -B -U -Dtest=OresTimerWheelTest,OresTimersTest,ExecutionAffineSleepRuntimeTest -Dsurefire.failIfNoSpecifiedTests=true test; then exit 0; fi
+                test "$attempt" -lt 3 || exit 1
+                sleep 15
+              done
+              ;;
+            borrow-model)
+              fetch_exact atto-borrow-checker.rs 96dbd352db34cbbfe781f48922269452d0daf504 borrow
+              (cd borrow && cargo test --locked --test copy_graph_v1 --test graph_copy_runtime_v1 --test borrow_through_wire_v1)
+              ;;
+            *) exit 2 ;;
+          esac
+          echo "ATTO_SUITE_EXECUTED_PASS $SUITE"
