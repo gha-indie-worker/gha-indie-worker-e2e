@@ -1,0 +1,51 @@
+name: Lambda spec and shared target contract
+on:
+  push:
+    branches: [ci/atto-nov29-lambda-contract]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch public exact trees and test lambda contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          fetch_exact() {
+            git init -q "$3"
+            git -C "$3" -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags "https://github.com/atto-lang/$1.git" "$2"
+            git -C "$3" checkout --detach FETCH_HEAD
+            test "$(git -C "$3" rev-parse HEAD)" = "$2"
+            test "$(git -C "$3" write-tree)" = "$(git -C "$3" rev-parse 'HEAD^{tree}')"
+            git -C "$3" rev-parse HEAD 'HEAD^{tree}'
+          }
+          fetch_exact atto-spec 5071d8f2f01f319017e93d8f32de96b0e43cdbf2 spec
+          fetch_exact atto-platform-conformance 4c8bfc2968adbe6fe74d3352fff6f763a89aa0b4 conf
+          (cd conf && node --test tests/zero_arity_lambda_v1.test.mjs)
+          (cd spec && node tests/canonical-lambda-closure-reference.mjs && node tests/lambda-typed-void-reference.mjs && node conformance/formal/lambda-aggregate-body-v1.mjs)
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const json=p=>JSON.parse(readFileSync(p));
+          const m=json('spec/conformance/typed-lambda-returnof-v1.json');
+          const conf=json('conf/fixtures/zero-arity-lambda-v1/manifest.json');
+          const original=readFileSync('spec/conformance/zero-arity-lambda-v1.json');
+          assert.equal(createHash('sha1').update('blob '+original.length+'\0').update(original).digest('hex'),conf.normative_source.blob);
+          assert.deepEqual(conf.cases.slice(0,22),JSON.parse(original).vectors);
+          assert.equal(m.status,'TARGET_NOT_EXECUTED');
+          assert.equal(m.vectors.length,36);
+          assert.equal(new Set(m.vectors.map(v=>v.id)).size,36);
+          assert.equal(new Set(m.vectors.map(v=>v.source)).size,36);
+          for(const v of m.vectors){assert.ok(v.source.length);assert.ok(v.expect);assert.ok(['accept','reject'].includes(v.kind));}
+          const by=new Map(m.vectors.map(v=>[v.id,v]));
+          for(const id of ['angle-int','angle-block','bare-type-block','pipe-angle','paren-result','paren-nullary-int','paren-block','colon-result','fat-result','returnof-fnc','returnof-inferred','returnof-type','returnof-carrier','paren-infix','paren-index','paren-member'])assert.equal(by.get(id).kind,'accept',id);
+          for(const id of ['angle-wrong-type','paren-wrong-result','paren-invalid-type','returnof-noncallable','returnof-call','returnof-cycle','returnof-ambiguous','do-nonvoid-fallthrough'])assert.equal(by.get(id).kind,'reject',id);
+          assert.equal(by.get('returnof-carrier').expect,'Task<int> not int');
+          assert.equal(by.get('grouped-call').expect,'invocation not annotation');
+          console.log('LAMBDA_TARGET_CONTRACT_PASS 36 typed result vectors, 26 nullary vectors, exact normative blob');
+          JS
+          git -C spec diff --exit-code HEAD --
+          git -C conf diff --exit-code HEAD --
