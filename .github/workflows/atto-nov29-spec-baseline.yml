@@ -1,0 +1,73 @@
+name: Atto zero-arity spec and wrapped-return baseline
+on:
+  push:
+    branches: [ci/atto-nov29-spec-and-baseline]
+permissions: {}
+jobs:
+  spec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check exact spec revision and run reference suites
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/spec"
+          cd "$RUNNER_TEMP/spec"
+          git -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-spec.git ac03e64e1d74c7a1964c9c93064d2a9f23764b6c
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = ac03e64e1d74c7a1964c9c93064d2a9f23764b6c
+          test "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')"
+          node tests/canonical-lambda-closure-reference.mjs
+          node tests/lambda-typed-void-reference.mjs
+          node conformance/formal/lambda-aggregate-body-v1.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const m=JSON.parse(readFileSync('conformance/zero-arity-lambda-v1.json'));
+          assert.equal(m.schema,'atto.zero-arity-lambda-v1');
+          assert.equal(m.status,'TARGET_NOT_EXECUTED');
+          assert.equal(m.issue,393);
+          assert.equal(m.vectors.length,22);
+          assert.equal(new Set(m.vectors.map(v=>v.id)).size,22);
+          assert.equal(new Set(m.vectors.map(v=>v.source)).size,22);
+          for(const v of m.vectors){
+            assert.ok(v.source.includes('pub fnc main()'));
+            if(v.phase==='execute'){assert.equal(v.expect.exit,42);assert.equal(v.expect.reject,undefined);}
+            else{assert.equal(v.phase,'compile-reject');assert.ok(['arity','unbound','syntax','type'].includes(v.expect.reject));assert.equal(v.expect.exit,undefined);}
+            if('arity' in v.expect)assert.equal(v.expect.arity,0);
+          }
+          const positive=m.vectors.filter(v=>v.phase==='execute');
+          const negative=m.vectors.filter(v=>v.phase==='compile-reject');
+          assert.equal(positive.length,15);
+          assert.equal(negative.length,7);
+          const cases=new Map(m.vectors.map(v=>[v.id,v]));
+          for(const [id,head] of Object.entries({'prefix-expr':'-> 42','prefix-block':'-> { return 42; }','rust-block':'|| { return 42; }','kotlin-block':'{ -> return 42; }','explicit-expr':'|| -> 42','explicit-block':'|| -> { return 42; }'})){
+            assert.equal(cases.get(id).source,'pub fnc main(): int { const v = '+head+'; return v(); }');
+          }
+          for(const id of ['wrong-arity-int','wrong-arity-unit'])assert.equal(cases.get(id).expect.reject,'arity');
+          assert.match(cases.get('string-inference').source,/const v = -> "foo"/);
+          assert.match(cases.get('string-grouped-type').source,/const \(\(\)\. -> String\) v/);
+          const normative=readFileSync('language/lambda-return-types-v1.md','utf8');
+          for(const s of ['-> expression','-> { statements; }','|| { statements; }','{ -> statements; }','No expected type','No implicit `it`'])assert.ok(normative.includes(s),s);
+          console.log('SPEC_TARGET_INVENTORY_PASS 15 positive 7 negative; no compiler execution claim');
+          JS
+          git diff --exit-code HEAD --
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Prove old parser fails wrapped return regression
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/rust"
+          cd "$RUNNER_TEMP/rust"
+          git -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git e855d3de07f3377dfdf1251451cfc4ceedb745c4 c6e5f6e35197ba28051353f353a43f9e2290826e
+          git checkout --detach e855d3de07f3377dfdf1251451cfc4ceedb745c4
+          test "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')"
+          git show c6e5f6e35197ba28051353f353a43f9e2290826e:tests/return_first_callable_syntax.rs > tests/return_first_callable_syntax.rs
+          rc=0
+          cargo test --locked --test return_first_callable_syntax wrapped_infer_and_explicit_end_bodies_execute_real_guests > "$RUNNER_TEMP/negative.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/negative.log"
+          test "$rc" = 101
+          grep -F 'test result: FAILED. 0 passed; 1 failed' "$RUNNER_TEMP/negative.log"
+          echo ATTO_WRAPPED_RETURN_OLD_PARSER_NEGATIVE_CONFIRMED
