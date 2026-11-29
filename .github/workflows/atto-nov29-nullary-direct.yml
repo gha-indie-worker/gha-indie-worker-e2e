@@ -1,0 +1,23 @@
+name: Nullary direct lambda exact guest tests
+on:
+  push:
+    branches: [ci/atto-nov29-nullary-direct]
+permissions: {}
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Verify exact public revision and execute guest tests
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git init -q src
+          cd src
+          git -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git 6b3f7c6d4d4ed343d9f0a6b4b7ef26b70b3d8bfe
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6b3f7c6d4d4ed343d9f0a6b4b7ef26b70b3d8bfe
+          test "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')"
+          git rev-parse HEAD 'HEAD^{tree}'
+          cargo test --locked --test zero_arity_lambda_direct --test direct_lambda --test lambda_syntax --test lambda_hardening --test lambda_stack_budget
+          git diff --exit-code HEAD --
