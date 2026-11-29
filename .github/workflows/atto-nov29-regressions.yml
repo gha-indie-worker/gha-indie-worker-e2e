@@ -1,0 +1,59 @@
+name: Atto November 29 exact revision regressions
+on:
+  push:
+    branches: [ci/atto-20261129-return-and-regression]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {repo: atto-source.rs, sha: c6e5f6e35197ba28051353f353a43f9e2290826e, suite: return}
+          - {repo: atto-source.cranelift, sha: 270482a467d923e2f2cdc2c2b3d70e17a03fb969, suite: incremental}
+          - {repo: atto-source.llvm, sha: 6478a2dd847ae7fcccd4a5bd1258d2c8110c364c, suite: timer}
+          - {repo: atto-borrow-checker.rs, sha: c653d72541462abefd4f6fb4599fe3951383d67f, suite: copy}
+    env:
+      REPO: ${{ matrix.repo }}
+      SHA: ${{ matrix.sha }}
+      SUITE: ${{ matrix.suite }}
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_NOSYSTEM: '1'
+      GIT_CONFIG_GLOBAL: /dev/null
+    steps:
+      - name: Exact public revision
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 "https://github.com/atto-lang/$REPO.git" "$SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')"
+          git diff --exit-code HEAD --
+          git rev-parse HEAD 'HEAD^{tree}'
+      - name: Material regression execution
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/source"
+          case "$SUITE" in
+            return) cargo test --locked --test return_first_callable_syntax ;;
+            incremental)
+              cargo test --locked --bin orescranelift incremental_object_tests::exact_native_object_reuse
+              for name in sha256 compiler_cache_key compiler_artifact_receipt compiler_artifact_store compiler_cache_key_policy compiler_cache_ledger; do
+                cargo test --locked --lib "$name::tests::" | tee "$RUNNER_TEMP/test.log"
+                grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/test.log"
+              done
+              ;;
+            timer)
+              for cc in gcc clang; do
+                "$cc" -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -g -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Isrc/main/cpp tests/native_timer_wheel_test.c src/main/cpp/oreslang/runtime/NativeTimerWheel.c src/main/cpp/oreslang/runtime/NativeTimerDriver.c -o "$RUNNER_TEMP/timer"
+                ASAN_OPTIONS=abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 180 "$RUNNER_TEMP/timer"
+              done ;;
+            copy) cargo test --locked --test copy_graph_v1 --test graph_copy_runtime_v1 --test borrow_through_wire_v1 --test lifetime_exhaustive_v1 ;;
+            *) exit 2 ;;
+          esac
+          git diff --exit-code HEAD --
+          echo "ATTO_EXACT_SUITE_PASS $SUITE"
