@@ -10,9 +10,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // an issuer ID, even after its queue is dropped. No cross-process authority.
 static NEXT_ISSUER: AtomicU64 = AtomicU64::new(1);
 fn allocate_issuer(counter: &AtomicU64) -> Result<u64, &'static str> {
-    counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-        if n == 0 { None } else { n.checked_add(1) }
-    }).map_err(|_| "queue issuer exhausted")
+    let mut current = counter.load(Ordering::Relaxed);
+    loop {
+        if current == 0 { return Err("queue issuer exhausted"); }
+        let next = current.checked_add(1).ok_or("queue issuer exhausted")?;
+        match counter.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Ok(current),
+            Err(observed) => current = observed,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -22,8 +22,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git hash-object aot-host/run/src/durable_lock_queues.rs)" = 41dc7b21ce316bcdbc6467c991f89d5126e00ff7
-          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.wasm head=29bf8c704bf3962e3a8d7ad0e13670578c3d3a51 source_tree=355526e990b16060109a69139f785a2f3106758d blob=41dc7b21ce316bcdbc6467c991f89d5126e00ff7'
+          test "$(git hash-object aot-host/run/src/durable_lock_queues.rs)" = d27d8e841024b1cc6abbf02ecd749ea6420d7818
+          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.wasm head=8c00ad34296f43436a1244e97f5027cc0408afab source_tree=e87911c553e4b6e0e54f9bca5a2ef1e94555a3cb blob=d27d8e841024b1cc6abbf02ecd749ea6420d7818'
           git log -1 --format='CARRIER %H %T'
           rustc --version
           flags=()
