@@ -1,0 +1,70 @@
+name: Public Wasm durable queue exact module
+on:
+  push:
+    branches: ['ci/public-wasm589-29bf8c7-20261204']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [debug, release]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Execute exact public Rust module
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object aot-host/run/src/durable_lock_queues.rs)" = 41dc7b21ce316bcdbc6467c991f89d5126e00ff7
+          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.wasm head=29bf8c704bf3962e3a8d7ad0e13670578c3d3a51 source_tree=355526e990b16060109a69139f785a2f3106758d blob=41dc7b21ce316bcdbc6467c991f89d5126e00ff7'
+          git log -1 --format='CARRIER %H %T'
+          rustc --version
+          flags=()
+          if [ "$MODE" = release ]; then flags=(-O); fi
+          rustc --edition=2024 -D warnings -C overflow-checks=yes "${flags[@]}" --test aot-host/run/src/durable_lock_queues.rs -o "$RUNNER_TEMP/queue-tests"
+          timeout 120s "$RUNNER_TEMP/queue-tests" --list | tee "$RUNNER_TEMP/list"
+          grep -F 'tests::every_ticket_field_is_authenticated_without_ledger_mutation: test' "$RUNNER_TEMP/list"
+          grep -F 'tests::concurrent_issuer_exhaustion_is_absorbing: test' "$RUNNER_TEMP/list"
+          timeout 120s "$RUNNER_TEMP/queue-tests" --nocapture | tee "$RUNNER_TEMP/log"
+          grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/log"
+          git diff --exit-code HEAD
+  abstract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Replay exact public SMT proof and mutations
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object formal/FullWidthDurableTicket.smt2)" = 6a0f70b51fa91d7425c3dc0817416a152ef575e7
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          s = Path('formal/FullWidthDurableTicket.smt2').read_text()
+          def solve(s):
+              p = subprocess.run(['z3','-in','-T:30'],input=s,text=True,capture_output=True,check=True,timeout=40)
+              if p.stderr: raise RuntimeError(p.stderr)
+              return p.stdout.split()
+          if solve(s) != ['unsat']*11+['sat']*4: raise RuntimeError('baseline')
+          fields=['issuer','generation','lock','sequence','operation','actor','incarnation']
+          roles=['(and head (not claimed) accepting (not busy))','(and head claimed)','(and head (not claimed))','(and (not head) (not claimed))']
+          mutants=[(f'(= stored_{f} given_{f})','true',i) for i,f in enumerate(fields)]
+          mutants += [(f'(define-fun role{i} () Bool {role})',f'(define-fun role{i} () Bool true)',7+i) for i,role in enumerate(roles)]
+          for old,new,i in mutants:
+              if s.count(old)!=1: raise RuntimeError('target')
+              out=solve(s.replace(old,new))
+              if len(out)!=15 or out[i]!='sat': raise RuntimeError('mutation survived')
+          print('ABSTRACT_TICKET_ONLY 11 UNSAT 4 SAT 11 MUTANTS')
+          PY
