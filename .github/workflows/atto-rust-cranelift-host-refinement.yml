@@ -1,0 +1,69 @@
+name: Mirrored Atto Rust and Cranelift host refinement
+on:
+  pull_request:
+    paths:
+      - 'mirrors/atto-source.rs/src/buffered_stdio.rs'
+      - 'mirrors/atto-source.cranelift/src/cleanup_capture_map.rs'
+      - 'mirrors/atto-source.cranelift/formal/cleanup-mask-equivalence-v1.smt2'
+      - '.github/workflows/atto-rust-cranelift-host-refinement.yml'
+permissions:
+  contents: read
+jobs:
+  rust_stdio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [debug, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile exact mirrored Rust stdio source
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          OPT: ${{ matrix.opt }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object mirrors/atto-source.rs/src/buffered_stdio.rs)" = f77b37488dc529634e557883994fde828fdab989
+          rustc --version
+          flags=()
+          if [ "$OPT" = optimized ]; then flags=(-O); fi
+          rustc --edition=2024 -D warnings -C overflow-checks=yes --test "${flags[@]}" mirrors/atto-source.rs/src/buffered_stdio.rs -o "$RUNNER_TEMP/rs-tests"
+          timeout 180s "$RUNNER_TEMP/rs-tests" --nocapture | tee "$RUNNER_TEMP/rs.log"
+          grep -E '^test result: ok\. 15 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/rs.log"
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [debug, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile exact mirrored Cranelift capture map
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          OPT: ${{ matrix.opt }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object mirrors/atto-source.cranelift/src/cleanup_capture_map.rs)" = a9904ad7b4d92397027c5f80241f42731ba394f4
+          test "$(git hash-object mirrors/atto-source.cranelift/formal/cleanup-mask-equivalence-v1.smt2)" = fd9f7aa05dbf631cd6930c434f9670b5552e3126
+          rustc --version
+          flags=()
+          if [ "$OPT" = optimized ]; then flags=(-O); fi
+          rustc --edition=2024 -D warnings -C overflow-checks=yes --test "${flags[@]}" mirrors/atto-source.cranelift/src/cleanup_capture_map.rs -o "$RUNNER_TEMP/cl-tests"
+          timeout 180s "$RUNNER_TEMP/cl-tests" --nocapture | tee "$RUNNER_TEMP/cl.log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/cl.log"
+          grep -Fx 'CRANELIFT_CAPTURE_MAP_PARITY cases=1253541' "$RUNNER_TEMP/cl.log"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 mirrors/atto-source.cranelift/formal/cleanup-mask-equivalence-v1.smt2 > "$RUNNER_TEMP/cl-proof.log"
+          printf '%s\n' unsat unsat sat sat | diff - "$RUNNER_TEMP/cl-proof.log"
