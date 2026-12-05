@@ -1,0 +1,51 @@
+name: Atto final native legacy and backing regression
+on:
+  push:
+    branches: ['ci/atto-native-array-legacy-dec05-1510']
+permissions:
+  contents: read
+jobs:
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact merged public legacy array corpus
+        env:
+          EXPECTED_HEAD: 2f0adff39bec44331ca63e31d0af820c4630c61a
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal
+          cargo +1.85.1 build --locked --offline --release --bin atto-llvm
+          node tests/growing-array-native-corpus-v1.mjs target/release/atto-llvm
+          node tests/growing-array-ir-state.mjs target/release/atto-llvm
+
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact merged public legacy array corpus
+        env:
+          EXPECTED_HEAD: 3ee877272d4a4126382302861963a88bcaa6e0dd
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.forge.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          cmake -S . -B "$RUNNER_TEMP/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/build" --target oresforge -j2
+          node verification/growing-array-native-corpus-v1.mjs "$RUNNER_TEMP/build/oresforge" gcc
+          node verification/growing-array-native-corpus-v1.mjs "$RUNNER_TEMP/build/oresforge" clang
+
