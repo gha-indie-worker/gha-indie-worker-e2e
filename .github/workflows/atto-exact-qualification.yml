@@ -1,0 +1,176 @@
+name: Atto exact public backend qualification
+on:
+  push:
+    branches: [ci/atto-backend-qualification-dec05-1948]
+permissions:
+  contents: read
+jobs:
+  arena:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public tree and maintained gate
+        env:
+          EXPECTED_HEAD: a4d10b19fefaf8842e3875a4b5b7e23519e294b0
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/source"
+          git -C "$RUNNER_TEMP/source" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git a4d10b19fefaf8842e3875a4b5b7e23519e294b0
+          git -C "$RUNNER_TEMP/source" checkout --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/source"
+          test "$(git rev-parse HEAD^{tree})" = '8f3809a0222ab394036e73137d1bac894e9ad97c'
+          test "$(git hash-object .github/workflows/actor-arena-logical-backing-budget.yml)" = 'a0ffe5961cc9397c37cdd6015b2134a1e9ea5479'
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object 'src/actor-arena.mjs')" = f6ec7328d67a0441bff0284203a950d531cb9d27
+          test "$(git hash-object 'tests/actor-arena-logical-backing-budget.test.mjs')" = 1921a34fed258cc474a605cd71b5f295ee2f18fa
+          test "$(git hash-object 'verification/formal/actor-arena-logical-backing-budget.smt2')" = 962c7734589e40d59e54998860f424f86fd500ec
+          test "$(git hash-object src/actor-frame-bytes.mjs)" = 38fdf25cd4cbb559ae4f27d2cac6b42735a85150
+          test "$(git hash-object src/multi-pool-reservation-ledger-v1.mjs)" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --version
+          timeout 60s z3 -smt2 'verification/formal/actor-arena-logical-backing-budget.smt2' > "$RUNNER_TEMP/proof" 2> "$RUNNER_TEMP/err"
+          test ! -s "$RUNNER_TEMP/err"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat sat | diff -u - "$RUNNER_TEMP/proof"
+          timeout 120s node --test --test-reporter=tap 'tests/actor-arena-logical-backing-budget.test.mjs' tests/actor-arena-backing-transaction.test.mjs tests/actor-arena.test.mjs | tee "$RUNNER_TEMP/arena.tap"
+          grep -Fq 'ARENA_LOGICAL_BUDGET_PASS root_failure=1 stack_failure=1 peer_retirement=1' "$RUNNER_TEMP/arena.tap"
+          grep -Fq 'ARENA_LOGICAL_SLOT_PASS denials=1 reuse=1' "$RUNNER_TEMP/arena.tap"
+          for field in fail cancelled skipped todo; do grep -Fxq "# $field 0" "$RUNNER_TEMP/arena.tap"; done
+          test -z "$(git status --porcelain --untracked-files=all)"
+  dispose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public tree and maintained gate
+        env:
+          EXPECTED_HEAD: 0383778d7438f7f5ddf14093e7cde67324dcb8c4
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/source"
+          git -C "$RUNNER_TEMP/source" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git 0383778d7438f7f5ddf14093e7cde67324dcb8c4
+          git -C "$RUNNER_TEMP/source" checkout --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/source"
+          test "$(git rev-parse HEAD^{tree})" = 'd73b9519b824047f7dbf9a6f57123d3f0d791e23'
+          test "$(git hash-object .github/workflows/scoped-multi-pool-backing.yml)" = '47850e98376806fba6738c99b5736eb1c23bf3a9'
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = 2bf695acd00b0e76e3b8f50d23d71efbc15fb246
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = f621f17901f8f2e268ccf3ae7cd8091b8163b656
+          test "$(git hash-object 'verification/ScopedMultiPoolAllocation/Program.cs')" = 7d853c6fc06309a652e58eb6bf6dad00436c5c39
+          test "$(git hash-object 'verification/ScopedMultiPoolAllocation/ScopedMultiPoolAllocation.csproj')" = 32349938241d4b44fd68f62db952214b94e717f3
+          test "$(git hash-object verification/ScopedMultiPoolAllocation/DisposeHistory.cs)" = 8ed41af1f7703fa83a092db3058305c0c6c8a691
+          test "$(git hash-object formal/ScopedDisposeMonitor.smt2)" = da9a95922d6d93fa4b9c2f6fc5024b1c73ca01d2
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {execFileSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/ScopedDisposeMonitor.smt2','utf8');
+          const solve=x=>execFileSync('z3',['-in'],{input:x,encoding:'utf8',timeout:60000}).trim().split(/\r?\n/);
+          assert.deepEqual(solve(s),[...Array(10).fill('unsat'),...Array(5).fill('sat')]);
+          for(const [a,b,q] of [['(= op 2) (not access) (not closing)','(= op 2) (not closing)',2],['(= op 0) (not access) (not closing)','(= op 0) (not access)',3],['(not closing) live held','(not closing) held',4],['closing (not live) held ack_ok','closing held ack_ok',6],['closing live free_ok','closing live',7],['held ack_ok','held',8]]){
+            assert.equal(s.split(a).length,2);const r=solve(s.replace(a,b));assert.equal(r.length,15);assert.equal(r[q-1],'sat');console.log('DETECTED',q);
+          }
+          console.log('SCOPED_DISPOSE_MONITOR_PASS unsat=10 sat=5 mutations=6');
+          JS
+          d=verification/ScopedMultiPoolAllocation
+          for mode in Debug Release; do
+            dotnet build "$d/ScopedMultiPoolAllocation.csproj" -c "$mode" --nologo
+            dotnet "$d/bin/$mode/net8.0/ScopedMultiPoolAllocation.dll" | tee "$RUNNER_TEMP/$mode.out"
+            grep -Fx 'NET_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 dispose_races=64' "$RUNNER_TEMP/$mode.out"
+            grep -Fx 'NET_DISPOSE_HISTORY_PASS rounds=128 operations=512 oracle_controls=3' "$RUNNER_TEMP/$mode.out"
+          done
+          dotnet publish "$d/ScopedMultiPoolAllocation.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          file "$RUNNER_TEMP/native/ScopedMultiPoolAllocation" | grep -F 'ELF 64-bit'
+          "$RUNNER_TEMP/native/ScopedMultiPoolAllocation" | tee "$RUNNER_TEMP/native.out"
+          grep -Fx 'NET_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 dispose_races=64' "$RUNNER_TEMP/native.out"
+          grep -Fx 'NET_DISPOSE_HISTORY_PASS rounds=128 operations=512 oracle_controls=3' "$RUNNER_TEMP/native.out"
+  rtl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Exact public tree and maintained gate
+        env:
+          EXPECTED_HEAD: f1b05e1d018483a82b17cfa88eced864f61c5b3d
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/source"
+          git -C "$RUNNER_TEMP/source" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.hdl.git f1b05e1d018483a82b17cfa88eced864f61c5b3d
+          git -C "$RUNNER_TEMP/source" checkout --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/source"
+          test "$(git rev-parse HEAD^{tree})" = 'ee765b1de89a7e82beb6c45a3c5addc0389ec811'
+          test "$(git hash-object .github/workflows/multi-pool-ledger.yml)" = 'b93a131e5e6653b2ef546b8c2ac1c58bc04478d0'
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends iverilog yosys z3
+          test "$(git hash-object formal/MultiPoolLedgerWord.smt2)" = d292571f2482dcb2be831e5d8f46a3f9e27fceed
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {execFileSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/MultiPoolLedgerWord.smt2','utf8');
+          const solve=x=>execFileSync('z3',['-in'],{input:x,encoding:'utf8',timeout:60000}).trim().split(/\r?\n/);
+          assert.deepEqual(solve(s),[...Array(10).fill('unsat'),...Array(5).fill('sat')]);
+          for(const [old,replacement,q] of [['(bvule a1 (bvsub cap1 u1))','true',1],['(distinct g max) (bvule a0','true (bvule a0',4],['(= h g)','true',5],['reserve selected (not active)','reserve (not active)',8],['(not reserve) active (= h g)','(not reserve) (= h g)',9]]){
+            assert(s.includes(old));const r=solve(s.replace(old,replacement));assert.equal(r.length,15);assert.equal(r[q-1],'sat');console.log('DETECTED',q);
+          }
+          console.log('HDL_WORD_PROOF_PASS unsat=10 sat=5 mutations=5');
+          JS
+          node tests/formal/multi-pool-ledger-vectors.mjs check
+          node tests/formal/multi-pool-ledger-vectors.mjs vectors > "$RUNNER_TEMP/vectors"
+          iverilog -g2012 -s multi_pool_ledger_tb -o "$RUNNER_TEMP/rtl" rtl/atto_multi_pool_ledger.sv tests/formal/multi-pool-ledger-tb.sv
+          vvp "$RUNNER_TEMP/rtl" +vectors="$RUNNER_TEMP/vectors" | tee "$RUNNER_TEMP/pass"
+          grep -Fx 'HDL_LEDGER_PASS rows=62780' "$RUNNER_TEMP/pass"
+          for m in 1 2 3; do
+            iverilog -g2012 -s multi_pool_ledger_tb -Pmulti_pool_ledger_tb.MUTANT="$m" -o "$RUNNER_TEMP/mutant" rtl/atto_multi_pool_ledger.sv tests/formal/multi-pool-ledger-tb.sv
+            if vvp "$RUNNER_TEMP/mutant" +vectors="$RUNNER_TEMP/vectors" > "$RUNNER_TEMP/mutant.log" 2>&1; then exit 1; fi
+            grep -F LEDGER_MISMATCH "$RUNNER_TEMP/mutant.log"
+          done
+          yosys -Q -p 'read_verilog -sv rtl/atto_multi_pool_ledger.sv; hierarchy -check -top atto_multi_pool_ledger; synth -top atto_multi_pool_ledger; check -assert; stat'
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public tree and maintained gate
+        env:
+          EXPECTED_HEAD: ca282d2ba640d5ef19e5e07364ee34b48b2f52e2
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/source"
+          git -C "$RUNNER_TEMP/source" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git ca282d2ba640d5ef19e5e07364ee34b48b2f52e2
+          git -C "$RUNNER_TEMP/source" checkout --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/source"
+          test "$(git rev-parse HEAD^{tree})" = 'a5cdbbd907c76770bbe6e85da3333c8f2bd277dc'
+          test "$(git hash-object .github/workflows/growing-array-guest-runner.yml)" = 'ad0afe065cf530b14140a6c76c26e6abeb8fcfe1'
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object 'src/growing-array-guest-runner-v1.mjs')" = 5010b5e841b1c33ca70ed21a561c2bd28c65f55e
+          test "$(git hash-object 'tests/growing-array-guest-runner-v1.mjs')" = 577999077439756176cbff01ba86f52230297c4e
+          test "$(git hash-object 'verification/growing-array-guest-v1.atto')" = 5920a3c1a3822cb42422e77bc42318474df51a91
+          test "$(git hash-object 'verification/growing-array-dirty-trap-v1.wat')" = 0a47a6ba6bd15d6da5b36922c8abb1cb3fa0200d
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wabt
+          git init -q "$RUNNER_TEMP/compiler"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/compiler" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git fc3b8918ab8cd717196e5c1163e1d3d477c32344
+          git -C "$RUNNER_TEMP/compiler" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/compiler" rev-parse HEAD)" = fc3b8918ab8cd717196e5c1163e1d3d477c32344
+          git -C "$RUNNER_TEMP/compiler" log -1 --format='COMPILER_HEAD_TREE %H %T'
+          cargo build --locked --manifest-path "$RUNNER_TEMP/compiler/Cargo.toml" --bin attoc
+          attoc="$RUNNER_TEMP/compiler/target/debug/attoc"
+          "$attoc" --growing-array-host-backed-v1 verification/growing-array-guest-v1.atto -o "$RUNNER_TEMP/guest.wasm"
+          echo 'pub fnc main():int{return 7;}' > "$RUNNER_TEMP/legacy.atto"
+          "$attoc" "$RUNNER_TEMP/legacy.atto" > "$RUNNER_TEMP/legacy.wasm"
+          wat2wasm verification/growing-array-dirty-trap-v1.wat -o "$RUNNER_TEMP/trap.wasm"
+          node tests/growing-array-guest-runner-v1.mjs "$RUNNER_TEMP/guest.wasm" "$RUNNER_TEMP/legacy.wasm" "$RUNNER_TEMP/trap.wasm" | tee "$RUNNER_TEMP/result"
+          grep -Fx 'GUEST_RUNNER_PASS runs=1928 success=772 index_errors=772 budget_errors=384 trap_reuses=64' "$RUNNER_TEMP/result"
