@@ -1,0 +1,137 @@
+name: Atto final merged physical and cancellation gates
+on:
+  push:
+    branches: ['ci/atto-final-physical-cancellation-dec05']
+permissions:
+  contents: read
+jobs:
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Qualify exact merged public source
+        env:
+          EXPECTED_HEAD: 048243eef54e948ea21faf9f24a435646c403829
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = 2bf695acd00b0e76e3b8f50d23d71efbc15fb246
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = f621f17901f8f2e268ccf3ae7cd8091b8163b656
+          test "$(git hash-object 'verification/ScopedMultiPoolAllocation/Program.cs')" = 220239b15112997c7c95c6fc691d223efc75e3a7
+          test "$(git hash-object 'verification/ScopedMultiPoolAllocation/ScopedMultiPoolAllocation.csproj')" = 32349938241d4b44fd68f62db952214b94e717f3
+          d=verification/ScopedMultiPoolAllocation
+          for mode in Debug Release; do
+            dotnet build "$d/ScopedMultiPoolAllocation.csproj" -c "$mode" --nologo
+            dotnet "$d/bin/$mode/net8.0/ScopedMultiPoolAllocation.dll" | tee "$RUNNER_TEMP/$mode.out"
+            grep -Fx 'NET_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 dispose_races=64' "$RUNNER_TEMP/$mode.out"
+          done
+          dotnet publish "$d/ScopedMultiPoolAllocation.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          file "$RUNNER_TEMP/native/ScopedMultiPoolAllocation" | grep -F 'ELF 64-bit'
+          "$RUNNER_TEMP/native/ScopedMultiPoolAllocation" | tee "$RUNNER_TEMP/native.out"
+          grep -Fx 'NET_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 dispose_races=64' "$RUNNER_TEMP/native.out"
+
+  cancel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Qualify exact merged public source
+        env:
+          EXPECTED_HEAD: 397a1bd9e3fd0a01bc37c547e4ed19295c3b4236
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/InFlightAllocationCancellation.smt2)" = f2e12ddf388ca6f1758b7588cceca38e9b66808b
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/InFlightAllocationCancellation.smt2','utf8');
+          function run(input){
+            const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+            assert.equal(r.status,0);assert.equal(r.stderr,'');
+            const o=r.stdout.trim().split(/\r?\n/);
+            assert.equal(o.length,18);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          const mutations=[
+            ['(not closed) (not published) (= op 0)','true (not published) (= op 0)',2],
+            ['(not closed) (not published) (= op 7)','true (not published) (= op 7)',3],
+            ['(= op 7) (= p0 3) (= p1 3)','(= op 7) (= p0 3) true',4],
+            ['(= op 9) (= p0 5) (= p1 5)','(= op 9) true (= p1 5)',8],
+            ['closed (not published) (= op 4)','closed true (= op 4)',6],
+            ['(= op 5) (= p 4)','(= op 5) true',7],
+            ['(and charged (not refund))','(and charged (not refund) (not cancel))',1]
+          ];
+          for(const [from,to,i] of mutations){assert(s.includes(from));assert.equal(run(s.replace(from,to))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('INFLIGHT_CANCELLATION_PROOF_PASS unsat=12 sat=6 mutations=7');
+          JS
+
+  vector:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Qualify exact merged public source
+        env:
+          EXPECTED_HEAD: 9d4382c8fbaa613d85c13e654fe14ae8a4034833
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/MultiPoolPhysicalPhaseInduction.smt2)" = ac70bef158a6195ccfaeadf121a362b1878eaaed
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/MultiPoolPhysicalPhaseInduction.smt2','utf8');
+          function run(input) {
+            const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+            assert.equal(r.status,0);assert.equal(r.stderr,'');
+            const outcomes=r.stdout.trim().split(/\r?\n/);
+            assert.equal(outcomes.length,19);
+            assert(outcomes.every(x=>x==='sat'||x==='unsat'));
+            return outcomes;
+          }
+          assert.deepEqual(run(s),[...Array(13).fill('unsat'),...Array(6).fill('sat')]);
+          const mutants=[
+            ['(and active (= h gen))','(and active true)',3],
+            ['(< gen M) (or select0 select1)','true (or select0 select1)',1],
+            ['authentic (complete p0) (complete p1)','authentic true (complete p1)',4],
+            ['(= op 4) (= p 3)','(= op 4) (= p 2)',12],
+            ['(= op 0) (not closed) (not active)','(= op 0) true (not active)',8],
+            ['(ite refund 0 n1)','(ite refund 1 n1)',9]
+          ];
+          for(const [old,replacement,index] of mutants){
+            assert(s.includes(old));const result=run(s.replace(old,replacement));assert.equal(result[index],'sat');
+            console.log('MUTANT_DETECTED obligation='+String(index+1));
+          }
+          console.log('PHYSICAL_VECTOR_INDUCTION_PASS unsat=13 sat=6 mutations=6');
+          JS
+
