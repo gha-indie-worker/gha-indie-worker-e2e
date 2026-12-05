@@ -1,0 +1,38 @@
+name: Scoped native multi-pool backing
+on:
+  pull_request:
+    paths: ['src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java','src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java','verification/**','.github/workflows/scoped-multi-pool-backing.yml']
+  push:
+    branches: [main]
+    paths: ['src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java','src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java','verification/**','.github/workflows/scoped-multi-pool-backing.yml']
+permissions:
+  contents: read
+jobs:
+  backing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact native backing scope regression
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')" = 316cf61e29f7dc42355d9d99633d376d560cac5c
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')" = 0a1083fb2cbcd61b50d9dd708f74f9bbe492e6ac
+          test "$(git hash-object 'verification/scoped-multi-pool/ScopedAllocationCheck.java')" = ba76f688a413ce91943a5303edc8ac6a63db6155
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          j=/usr/lib/jvm/java-21-openjdk-amd64/bin
+          "$j/javac" --enable-preview --release 21 -Xlint:all,-preview -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/MultiPool{ReservationLedger,ScopedAllocation}V1.java verification/scoped-multi-pool/ScopedAllocationCheck.java
+          for mode in tiered interpreted; do
+            flags=()
+            if [ "$mode" = interpreted ]; then flags=(-Xint); fi
+            "$j/java" --enable-preview "${flags[@]}" -cp "$RUNNER_TEMP/classes" dev.atto.runtime.memory.ScopedAllocationCheck | tee "$RUNNER_TEMP/$mode.out"
+            grep -Fx 'JAVA_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324' "$RUNNER_TEMP/$mode.out"
+          done
