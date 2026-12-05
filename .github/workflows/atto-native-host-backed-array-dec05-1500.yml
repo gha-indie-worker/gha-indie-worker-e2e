@@ -1,0 +1,97 @@
+name: Atto native host backed Array qualification
+on:
+  push:
+    branches: ['ci/atto-native-host-backed-array-dec05-1500']
+permissions:
+  contents: read
+jobs:
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact public compiler native scope qualification
+        env:
+          EXPECTED_HEAD: 693d2e4dc3efd5d81e1d41a84c80749de3ded89d
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/sequence_index_guest.rs')" = 5e7a9d66cbb9b16f196ba3cb72d52e819b7fdb66
+          test "$(git hash-object 'src/main.rs')" = 37fb3a49edc53f55afc15cc32bd5f52802d1be2d
+          test "$(git hash-object 'src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp')" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object 'src/main/cpp/oreslang/runtime/MultiPoolScopedAllocationV1.hpp')" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object 'verification/growing-array-host-backed-driver.cpp')" = f590597b3fe49b9f20064b60f2ec64cead4f13ad
+          test "$(git hash-object 'verification/growing-array-host-backed-v1.atto')" = 5920a3c1a3822cb42422e77bc42318474df51a91
+          cargo build --locked --bin atto-llvm
+          compiler=target/debug/atto-llvm
+          "$compiler" verification/growing-array-host-backed-v1.atto -o "$RUNNER_TEMP/guest.ll" --growing-array-host-backed-v1
+          "$compiler" verification/growing-array-host-backed-v1.atto -o "$RUNNER_TEMP/legacy.ll" --emit-llvm
+          clang -O2 -x ir "$RUNNER_TEMP/legacy.ll" -o "$RUNNER_TEMP/legacy"
+          printf '%s\n' -9223372036854775808 7 > "$RUNNER_TEMP/expected"
+          "$RUNNER_TEMP/legacy" | diff -u "$RUNNER_TEMP/expected" -
+          for opt in 0 2; do
+            clang -O"$opt" -x ir -c "$RUNNER_TEMP/guest.ll" -o "$RUNNER_TEMP/guest-$opt.o"
+          done
+          for opt in 0 2; do
+            nm -g "$RUNNER_TEMP/guest-$opt.o" | grep -E ' T atto_growing_array_host_run$'
+            if nm -g "$RUNNER_TEMP/guest-$opt.o" | grep -E ' T main$'; then exit 1; fi
+            g++ -std=c++20 -O"$opt" -Wall -Wextra -Werror -pthread -Isrc/main/cpp/oreslang/runtime verification/growing-array-host-backed-driver.cpp "$RUNNER_TEMP/guest-$opt.o" -Wl,--wrap=printf -o "$RUNNER_TEMP/driver-$opt"
+            "$RUNNER_TEMP/driver-$opt" | tee "$RUNNER_TEMP/driver-$opt.out"
+            grep -Fx 'NATIVE_HOST_ARRAY_PASS runs=1928 success=772 index_errors=772 budget_errors=384 frees=1928 allocation_failures=64 invalid_backing=10' "$RUNNER_TEMP/driver-$opt.out"
+          done
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -Isrc/main/cpp/oreslang/runtime verification/growing-array-host-backed-driver.cpp "$RUNNER_TEMP/guest-0.o" -Wl,--wrap=printf -o "$RUNNER_TEMP/san"
+          "$RUNNER_TEMP/san" | tee "$RUNNER_TEMP/san.out"
+          grep -Fx 'NATIVE_HOST_ARRAY_PASS runs=1928 success=772 index_errors=772 budget_errors=384 frees=1928 allocation_failures=64 invalid_backing=10' "$RUNNER_TEMP/san.out"
+
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact public compiler native scope qualification
+        env:
+          EXPECTED_HEAD: fe3d60723f27b9e534a60c590dc8c9c524646bff
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.forge.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'compiler/growing_array_native.hpp')" = 8dabdb99573ee1abb287d3c775fcbc6d84dc8f55
+          test "$(git hash-object 'compiler/main.cpp')" = f3135680fb2014718a2b01b726979754e11d7fd6
+          test "$(git hash-object 'runtime/MultiPoolReservationLedgerV1.hpp')" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object 'runtime/MultiPoolScopedAllocationV1.hpp')" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object 'verification/growing-array-host-backed-driver.cpp')" = f590597b3fe49b9f20064b60f2ec64cead4f13ad
+          test "$(git hash-object 'verification/growing-array-host-backed-v1.atto')" = 5920a3c1a3822cb42422e77bc42318474df51a91
+          cmake -S . -B "$RUNNER_TEMP/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/build" --target oresforge -j2
+          compiler="$RUNNER_TEMP/build/oresforge"
+          "$compiler" emit-growing-array-host-backed-v1 x86_64 verification/growing-array-host-backed-v1.atto > "$RUNNER_TEMP/guest.s"
+          "$compiler" emit-growing-array-asm-v1 x86_64 verification/growing-array-host-backed-v1.atto > "$RUNNER_TEMP/legacy.s"
+          gcc "$RUNNER_TEMP/legacy.s" -o "$RUNNER_TEMP/legacy"
+          printf '%s\n' -9223372036854775808 7 > "$RUNNER_TEMP/expected"
+          "$RUNNER_TEMP/legacy" | diff -u "$RUNNER_TEMP/expected" -
+          for opt in 0 2; do
+            if [ "$opt" = 0 ]; then cc=gcc; else cc=clang; fi
+            "$cc" -c "$RUNNER_TEMP/guest.s" -o "$RUNNER_TEMP/guest-$opt.o"
+          done
+          for opt in 0 2; do
+            nm -g "$RUNNER_TEMP/guest-$opt.o" | grep -E ' T atto_growing_array_host_run$'
+            if nm -g "$RUNNER_TEMP/guest-$opt.o" | grep -E ' T main$'; then exit 1; fi
+            g++ -std=c++20 -O"$opt" -Wall -Wextra -Werror -pthread -Iruntime verification/growing-array-host-backed-driver.cpp "$RUNNER_TEMP/guest-$opt.o" -Wl,--wrap=printf -o "$RUNNER_TEMP/driver-$opt"
+            "$RUNNER_TEMP/driver-$opt" | tee "$RUNNER_TEMP/driver-$opt.out"
+            grep -Fx 'NATIVE_HOST_ARRAY_PASS runs=1928 success=772 index_errors=772 budget_errors=384 frees=1928 allocation_failures=64 invalid_backing=10' "$RUNNER_TEMP/driver-$opt.out"
+          done
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -Iruntime verification/growing-array-host-backed-driver.cpp "$RUNNER_TEMP/guest-0.o" -Wl,--wrap=printf -o "$RUNNER_TEMP/san"
+          "$RUNNER_TEMP/san" | tee "$RUNNER_TEMP/san.out"
+          grep -Fx 'NATIVE_HOST_ARRAY_PASS runs=1928 success=772 index_errors=772 budget_errors=384 frees=1928 allocation_failures=64 invalid_backing=10' "$RUNNER_TEMP/san.out"
+
