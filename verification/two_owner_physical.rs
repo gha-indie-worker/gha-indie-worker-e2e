@@ -44,8 +44,8 @@ fn run(first:usize,early:bool,unwind:bool){
             if unwind&&i==first{assert_eq!(*result.unwrap_err().downcast::<u8>().unwrap(),42);}
             else{result.unwrap();}
         };
-        let w0=s.spawn(||worker(0,rx0));
-        let w1=s.spawn(||worker(1,rx1));
+        let w0=s.spawn(move ||worker(0,rx0));
+        let w1=s.spawn(move ||worker(1,rx1));
         ready.wait();
         assert_eq!(f.counts(),(1,2));
         assert!(matches!(f.register(1),Err(AdmissionError::Capacity)));
