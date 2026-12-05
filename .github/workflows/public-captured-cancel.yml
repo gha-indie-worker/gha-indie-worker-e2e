@@ -1,0 +1,59 @@
+name: Public captured cancellation exact native regression
+on:
+  push:
+    branches: ['ci/public-captured-cancel-1632-20261205']
+permissions:
+  contents: read
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify public module bytes and toolchain
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object src/main/cpp/oreslang/runtime/TaskCancellation.hpp)" = 45692747acab8f3414d922b8b3aea1f23202ccda
+          test "$(git hash-object tests/native_task_cancellation_test.cpp)" = a01a30c4896724c2fefe4659ada89c21aa07f01c
+          test "$(git hash-object baseline/oreslang/runtime/TaskCancellation.hpp)" = 252d0246b0b69f1a0ebc8d985fea2e4713502904
+          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.llvm head=527dd0bbfc92ca15391a0b1b70dbd7d4e586d97f tree=8ba2c778c1f1e58ebaf4c33c0698e3717d2e2ed4'
+          git log -1 --format='CARRIER %H %T'
+          ${{ matrix.compiler }} --version
+      - name: Require original header to fail new regression
+        env:
+          CXX: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          "$CXX" -std=c++17 -O2 -Wall -Wextra -Werror -pthread -Ibaseline tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/baseline"
+          ulimit -c 0
+          set +e
+          timeout 60s "$RUNNER_TEMP/baseline" > "$RUNNER_TEMP/baseline.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/baseline.log"
+          test "$rc" = 134
+          grep -F '!early' "$RUNNER_TEMP/baseline.log"
+          echo 'BASELINE_REJECTED_PREMATURE_NOTIFICATION'
+      - name: Execute actual suite in debug release and sanitizers
+        env:
+          CXX: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          for mode in debug optimized asan-ubsan; do
+            case "$mode" in
+              debug) flags=(-O0);;
+              optimized) flags=(-O2);;
+              asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie);;
+            esac
+            "$CXX" -std=c++17 -Wall -Wextra -Werror -pthread "${flags[@]}" -Isrc/main/cpp tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/candidate"
+            timeout 90s "$RUNNER_TEMP/candidate"
+            echo "ACTUAL_CAPTURED_CANCEL_PASS $CXX $mode"
+          done
+          git diff --exit-code HEAD
