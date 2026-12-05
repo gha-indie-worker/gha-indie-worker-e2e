@@ -1,0 +1,59 @@
+name: Scalar cleanup frame reuse induction SMT
+on:
+  pull_request:
+    paths: ['formal/ScalarCleanupFrameReuseV1.smt2', '.github/workflows/scalar-cleanup-frame-reuse.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ScalarCleanupFrameReuseV1.smt2', '.github/workflows/scalar-cleanup-frame-reuse.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute frame reuse induction and targeted mutation controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object 'formal/ScalarCleanupFrameReuseV1.smt2')" = '112571df0bc565e1ae8eb0ca650852f588d8e060'
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const proof=fs.readFileSync('formal/ScalarCleanupFrameReuseV1.smt2','utf8');
+          function run(input){
+            const p=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:30000,maxBuffer:65536});
+            assert.equal(p.status,0);assert.equal(p.stderr,'');
+            const r=p.stdout.trim().split(/\r?\n/);
+            assert.equal(r.length,18);assert(r.every(x=>x==='sat'||x==='unsat'));
+            return r;
+          }
+          assert.deepEqual(run(proof),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          const controls=[
+            ['(and selected (= op 1) auth','(and (= op 1) auth',3],
+            ['(and selected (= op 2) auth','(and selected (= op 2)',4],
+            ['(ite allocate (+ gen 1) gen)','gen',6],
+            ['(= stage 0) (< gen M)))','(= stage 0) true))',7],
+            ['(ite close false (ite allocate false (or dirty resume)))','(ite allocate false (or dirty resume))',8],
+            ['(ite (= emitted 2) 22 (ite (= emitted 1) 11 0))','(ite (= emitted 2) 11 (ite (= emitted 1) 11 0))',9],
+            ['(ite resume (ite (= stage 3) 0 (+ count 1)) count)','(ite resume (+ count 1) count)',10],
+            ['(ite drains count 0)','(ite drains count (ite (= stage 4) 1 0))',11]
+          ];
+          for(const [old,replacement,n] of controls){
+            assert.equal(proof.split(old).length,2);
+            assert.equal(run(proof.replace(old,replacement))[n-1],'sat');
+            console.log('MUTANT_DETECTED obligation='+n);
+          }
+          console.log('SCALAR_CLEANUP_FRAME_REUSE_PASS unsat=12 sat=6 mutants=8');
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"
