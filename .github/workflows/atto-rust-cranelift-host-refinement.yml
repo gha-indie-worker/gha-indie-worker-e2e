@@ -35,7 +35,7 @@ jobs:
           if [ "$OPT" = optimized ]; then flags=(-O); fi
           rustc --edition=2021 --test -D warnings -C overflow-checks=yes "${flags[@]}" mirrors/atto-source.rs/src/buffered_stdio.rs -o "$RUNNER_TEMP/rs-tests"
           timeout 180s "$RUNNER_TEMP/rs-tests" --nocapture | tee "$RUNNER_TEMP/rs.log"
-          test "$(grep -Fc 'test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' "$RUNNER_TEMP/rs.log")" = 1
+          test "$(grep -Fc 'test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' "$RUNNER_TEMP/rs.log")" = 1
           mutation() {
             local name="$1" old="$2" new="$3" test_name="$4" dir rc
             dir=$(mktemp -d "$RUNNER_TEMP/stdio-mutant.XXXXXX")
