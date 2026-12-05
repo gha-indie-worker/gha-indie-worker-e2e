@@ -1,0 +1,78 @@
+name: Atto permanent receipt gate and merged conformance replay
+on:
+  push:
+    branches: [ci/atto-permanent-gate-1472-and-merged-checker-20261205]
+permissions:
+  contents: read
+jobs:
+  checker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Exact public conformance and compiler trees
+        run: |
+          set -euo pipefail
+          git init conf
+          git -C conf fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git b2b70d5193dd3bb2aef55cd666a3f53d8ee5e953
+          git -C conf checkout --detach FETCH_HEAD
+          test "$(git -C conf rev-parse HEAD)" = b2b70d5193dd3bb2aef55cd666a3f53d8ee5e953
+          test "$(git -C conf rev-parse HEAD^{tree})" = 1e51a6a44357d180a81bf66e78bd93a04137be68
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git 1b49343eafdedc37f4caa7f3bad2ae83663f7b9c
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = 1b49343eafdedc37f4caa7f3bad2ae83663f7b9c
+          test "$(git -C compiler rev-parse HEAD^{tree})" = 334d62479d9ca5e5da4b9a7f14340cd89ac4874a
+      - name: Strict checker normal and optimized Python
+        run: |
+          set -euo pipefail
+          python3 conf/tests/test_checked_new_diagnostic.py
+          python3 -O conf/tests/test_checked_new_diagnostic.py
+      - name: Actual compiler receipt and guest cross-check
+        run: |
+          set -euo pipefail
+          (cd compiler && cargo build --locked --bin attoc)
+          work="$RUNNER_TEMP/receipt"
+          mkdir "$work"
+          cp compiler/tests/fixtures/pass/53-class-param-and-return.atto "$work/return.atto"
+          cat > "$work/retain.atto" <<'EOF'
+          define class Leaf as pub val int n = 42; end define class Parcel as pub let Leaf child = new Leaf(); pub let int extra = 0; end pub fnc main(): int { let a = new Parcel(); a.child = new Leaf(); a.extra = 1; return a.child.n; }
+          EOF
+          for f in return retain; do
+            compiler/target/debug/attoc --escape-new-seed-v1 "$work/$f.atto" src/main.atto > "$work/$f.json"
+            compiler/target/debug/attoc "$work/$f.atto" -o "$work/$f.wasm"
+            python3 conf/bin/verify_checked_new_diagnostic.py --receipt "$work/$f.json" --source "$work/$f.atto" --guest "$work/$f.wasm" --unit src/main.atto > "$work/$f.checked"
+            cat "$work/$f.checked"
+            node -e 'const fs=require("fs");const b=fs.readFileSync(process.argv[1]);if(new WebAssembly.Instance(new WebAssembly.Module(b),{}).exports.main()!==42n)process.exit(1)' "$work/$f.wasm"
+          done
+          python3 - "$work" <<'PY'
+          import json, pathlib, sys
+          p=pathlib.Path(sys.argv[1])
+          a=json.loads((p/"return.checked").read_text())
+          b=json.loads((p/"retain.checked").read_text())
+          if a["observed_return_reachable"]!=1 or b["retains"]!=1 or b["observed_return_reachable"]!=0:
+              raise SystemExit("unexpected actual evidence")
+          for r in (a,b):
+              if r["unknown"]!=r["sites"] or r["placement_authorized"] is not False:
+                  raise SystemExit("invalid partial result")
+          print("CHECKED_NEW_INDEPENDENT_GUEST_PASS guests=2 return=1 retain=1 unknown_preserved=2")
+          PY
+          printf '\n' >> "$work/retain.atto"
+          if python3 conf/bin/verify_checked_new_diagnostic.py --receipt "$work/retain.json" --source "$work/retain.atto" --guest "$work/retain.wasm" --unit src/main.atto > "$work/denied"; then exit 1; fi
+          test ! -s "$work/denied"
+      - name: Replay permanent source gate on exact candidate
+        working-directory: compiler
+        env:
+          EXPECTED_HEAD: 1b49343eafdedc37f4caa7f3bad2ae83663f7b9c
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          rustc -Vv
+          cargo test --locked --test escape_new_site_seed --test allocation_census
+          cargo build --locked --bin attoc
+          node tests/escape-new-seed-guest.mjs target/debug/attoc | tee "$RUNNER_TEMP/escape.log"
+          grep -Fx 'ESCAPE_NEW_SEED_GUEST_PASS return=1 unknown=1 guest=42 denials=2 retain=1' "$RUNNER_TEMP/escape.log"
+          node tests/allocation-census-capacity.mjs target/debug/attoc | tee "$RUNNER_TEMP/capacity.log"
+          grep -F 'ALLOC_CAPACITY_PASS ' "$RUNNER_TEMP/capacity.log"
+          cargo test --locked --release --test escape_new_site_seed
+          git diff --exit-code HEAD --
