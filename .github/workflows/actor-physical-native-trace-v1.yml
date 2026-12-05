@@ -1,0 +1,72 @@
+name: Native actor physical lifecycle trace refinement
+on:
+  pull_request:
+    paths: ['verification/multi-pool-actual-refinement-v1/continuation_physical_trace.cpp', 'formal/actor-physical-lifecycle-trace-v1.mjs', '.github/workflows/actor-physical-native-trace-v1.yml']
+  push:
+    branches: [main]
+    paths: ['verification/multi-pool-actual-refinement-v1/continuation_physical_trace.cpp', 'formal/actor-physical-lifecycle-trace-v1.mjs', '.github/workflows/actor-physical-native-trace-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-host-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify native header identity and execute observed traces
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          inc="$RUNNER_TEMP/native-headers"
+          mkdir -p "$inc"
+          if test -f "qualification/native-headers/NativeSelectContinuationFence.hpp"; then
+            cp "qualification/native-headers/NativeSelectContinuationFence.hpp" "$inc/NativeSelectContinuationFence.hpp"
+          else
+            curl --fail --silent --show-error --location --max-time 60 "https://raw.githubusercontent.com/atto-lang/atto-source.llvm/242690038ccd152d642aa8a531d85ef0e55b8a50/src/main/cpp/oreslang/runtime/NativeSelectContinuationFence.hpp" -o "$inc/NativeSelectContinuationFence.hpp"
+          fi
+          test "$(git hash-object "$inc/NativeSelectContinuationFence.hpp")" = "bcebf672c7c7c1bdc2a9dff5b96b51179c7f0ec5"
+          if test -f "qualification/native-headers/MultiPoolScopedAllocationV1.hpp"; then
+            cp "qualification/native-headers/MultiPoolScopedAllocationV1.hpp" "$inc/MultiPoolScopedAllocationV1.hpp"
+          else
+            curl --fail --silent --show-error --location --max-time 60 "https://raw.githubusercontent.com/atto-lang/atto-source.llvm/242690038ccd152d642aa8a531d85ef0e55b8a50/src/main/cpp/oreslang/runtime/MultiPoolScopedAllocationV1.hpp" -o "$inc/MultiPoolScopedAllocationV1.hpp"
+          fi
+          test "$(git hash-object "$inc/MultiPoolScopedAllocationV1.hpp")" = "ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e"
+          if test -f "qualification/native-headers/MultiPoolReservationLedgerV1.hpp"; then
+            cp "qualification/native-headers/MultiPoolReservationLedgerV1.hpp" "$inc/MultiPoolReservationLedgerV1.hpp"
+          else
+            curl --fail --silent --show-error --location --max-time 60 "https://raw.githubusercontent.com/atto-lang/atto-source.llvm/242690038ccd152d642aa8a531d85ef0e55b8a50/src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp" -o "$inc/MultiPoolReservationLedgerV1.hpp"
+          fi
+          test "$(git hash-object "$inc/MultiPoolReservationLedgerV1.hpp")" = "88677b213ef1f0fde8b7924d93df7208a49593d5"
+          checker=formal/actor-physical-lifecycle-trace-v1.mjs
+          test "$(git hash-object "$checker")" = "$(git rev-parse "HEAD:$checker")"
+          test "$(git hash-object "verification/multi-pool-actual-refinement-v1/continuation_physical_trace.cpp")" = "$(git rev-parse "HEAD:verification/multi-pool-actual-refinement-v1/continuation_physical_trace.cpp")"
+          for profile in gcc sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 -pthread -Wall -Wextra -Wpedantic -Werror "${flags[@]}" -I"$inc" "verification/multi-pool-actual-refinement-v1/continuation_physical_trace.cpp" -o "$RUNNER_TEMP/trace"
+            for mode in running queued migrate fail1 fail2; do
+              for round in {1..16}; do
+                timeout 15 "$RUNNER_TEMP/trace" "$mode" > "$RUNNER_TEMP/trace.json"
+                node "$checker" < "$RUNNER_TEMP/trace.json" > /dev/null
+              done
+              echo "OBSERVED_TRACE_PASS $profile $mode rounds=16"
+            done
+            "$RUNNER_TEMP/trace" migrate > "$RUNNER_TEMP/trace.json"
+            node --input-type=module - "$RUNNER_TEMP/trace.json" <<'JS' > "$RUNNER_TEMP/early.json"
+          import fs from 'node:fs';
+          const t=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          const settlement=t.events.pop();
+          t.events.splice(t.events.findIndex(e=>e.op==='release_begin'),0,settlement);
+          console.log(JSON.stringify(t));
+          JS
+            if node "$checker" < "$RUNNER_TEMP/early.json" > "$RUNNER_TEMP/bad.log" 2>&1; then exit 1; fi
+            grep -F 'Error: premature settlement' "$RUNNER_TEMP/bad.log"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'NATIVE_PHYSICAL_TRACE_PASS cases=160 mutations=2'
