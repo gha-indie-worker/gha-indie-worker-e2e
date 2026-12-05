@@ -1,0 +1,44 @@
+name: Atto Java partial escape admission
+on:
+  push:
+    branches: [ci/atto-java-partial-3204-20261205]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public Java source
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.java.git 4d0384c9668590c15c3f6d3e60675d129debc3c8
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = 4d0384c9668590c15c3f6d3e60675d129debc3c8
+          test "$(git -C compiler rev-parse HEAD^{tree})" = 3c1a639e03dd61cbc5f845b387d0178cf24d0f77
+      - name: Exact aggregate host suite and receipt gates
+        working-directory: compiler
+        run: |
+          set -euo pipefail
+          export PATH="${JAVA_HOME_21_X64:?JDK21 required}/bin:$PATH"
+          javac -version
+          mkdir "$RUNNER_TEMP/classes"
+          javac --release 21 -Xlint:all -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/oreslang/compiler/AggregateLifetimePlacement.java src/main/java/dev/oreslang/compiler/AggregateStackLayout.java tools/formal-standalone/AggregateEscapePlacementHarness.java tools/formal-standalone/AggregateLifetimePlacementHarness.java tools/formal-standalone/AggregateAdmissionLimitsHarness.java tools/formal-standalone/AggregateEscapeRefinementHarness.java tools/formal-standalone/AggregateMultiOwnerEscapeHarness.java tools/formal-standalone/AggregateEscapeInterleavingHarness.java
+          for h in AggregateEscapePlacementHarness AggregateLifetimePlacementHarness AggregateAdmissionLimitsHarness AggregateEscapeRefinementHarness AggregateMultiOwnerEscapeHarness AggregateEscapeInterleavingHarness; do
+            java -Xmx256m -cp "$RUNNER_TEMP/classes" "dev.oreslang.compiler.$h"
+          done | tee "$RUNNER_TEMP/log"
+          grep -Fx 'AGGREGATE_ESCAPE_PLACEMENT_PASS cases=2048 accepted=30 denied=2018 malformed=4 partial_mixed=24576' "$RUNNER_TEMP/log"
+          grep -Fx 'AGGREGATE_ESCAPE_REFINEMENT_PASS cases=1176480 admitted=740 denied=1175740' "$RUNNER_TEMP/log"
+          grep -Fx 'AGGREGATE_LIFETIME_PLACEMENT_PASS cases=274514 rejected=273966 stack=56 continuation=81 heap=411 negatives=7 mixed_alignment=6' "$RUNNER_TEMP/log"
+          grep -Fx 'AGGREGATE_ADMISSION_LIMITS_PASS denials=12 valid=2' "$RUNNER_TEMP/log"
+          grep -Fx 'AGGREGATE_MULTI_OWNER_ESCAPE_PASS traces=402234 valid=224 cases=578522 admitted=8000 denied=570522 directed=5' "$RUNNER_TEMP/log"
+          grep -Fx 'AGGREGATE_ESCAPE_INTERLEAVING_PASS cases=30720 accepted=5400 denied=25320 invalid_loans=5 valid_loan=1' "$RUNNER_TEMP/log"
+          test "$(git hash-object formal/AggregateCfgLifetimeReference.mjs)" = 953ff0738582e8a83adf4b34efea2cbb40697f13
+          node formal/AggregateCfgLifetimeReference.mjs
+          test "$(git hash-object src/main/java/dev/oreslang/compiler/AggregateCfgLifetimeAdmission.java)" = d99ae3ad5b768e702884d18d01903411a2e45421
+          test "$(git hash-object tools/formal-standalone/AggregateCfgLifetimeHarness.java)" = 63a124539630a93663b15508254bf7cc93a30188
+          javac --release 21 -Xlint:all -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/oreslang/compiler/AggregateCfgLifetimeAdmission.java tools/formal-standalone/AggregateCfgLifetimeHarness.java
+          java -Xmx256m -cp "$RUNNER_TEMP/classes" dev.oreslang.compiler.AggregateCfgLifetimeHarness | tee "$RUNNER_TEMP/cfg.log"
+          grep -Fx 'AGGREGATE_CYCLIC_CFG_PASS cases=36864 accepted=1296 denied=35568 directed=16' "$RUNNER_TEMP/cfg.log"
+          git diff --exit-code HEAD --
