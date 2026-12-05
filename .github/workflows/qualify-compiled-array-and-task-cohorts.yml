@@ -1,0 +1,136 @@
+name: Exact public compiled Array and TASK cohorts
+on:
+  pull_request:
+    paths: ['.github/workflows/qualify-compiled-array-and-task-cohorts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Fetch exact entire public source and run original gate
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.java.git 01a5995598276c6f3a03daeb5491cd1ea56aab55
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '01a5995598276c6f3a03daeb5491cd1ea56aab55'
+          test "$(git hash-object '.github/workflows/managed-compiled-array.yml')" = '7360a56cae07265b1ff8d6dbf1c2f15f411ce246'
+          test "$(git hash-object 'verification/managed-array-guest-v1/corpus.mjs')" = '82c95d16096831ae92a4ee32d5645b28c8fb53d4'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          export EXPECTED_HEAD='01a5995598276c6f3a03daeb5491cd1ea56aab55'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')" = 316cf61e29f7dc42355d9d99633d376d560cac5c
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')" = 5dc8f513ec1bfff83cafecd74d692140fc8ac628
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/GrowingArrayBackingV1.java')" = 8bec25da51bbfdb70aa1d99b90e3974eff7e6b12
+          test "$(git hash-object 'src/main/java/dev/oreslang/compiler/GrowingArrayGuestEmitterV1.java')" = 7627cc5384c36758516a8dd50d63d3e082e5b80e
+          test "$(git hash-object 'verification/managed-array-guest-v1/corpus.mjs')" = 82c95d16096831ae92a4ee32d5645b28c8fb53d4
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          j=/usr/lib/jvm/java-21-openjdk-amd64/bin
+          "$j/javac" --release 21 -Xlint:all -Werror -d "$RUNNER_TEMP/emitter" src/main/java/dev/oreslang/compiler/GrowingArrayGuestEmitterV1.java
+          d="$RUNNER_TEMP/guest"
+          node verification/managed-array-guest-v1/corpus.mjs java "$d" "$j/java" -cp "$RUNNER_TEMP/emitter" dev.oreslang.compiler.GrowingArrayGuestEmitterV1
+          "$j/javac" --enable-preview --release 21 -Xlint:all,-preview -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java src/main/java/dev/atto/runtime/memory/GrowingArrayBackingV1.java "$d"/*.java
+          for mode in tiered interpreted; do
+           flags=()
+           if [ "$mode" = interpreted ]; then flags=(-Xint); fi
+           "$j/java" --enable-preview "${flags[@]}" -cp "$RUNNER_TEMP/classes" Driver < "$d/requests.txt" > "$RUNNER_TEMP/$mode.out"
+           diff -u "$d/expected.txt" "$RUNNER_TEMP/$mode.out"
+           echo "MANAGED_COMPILED_ARRAY_PASS mode=$mode"
+          done
+          cat "$d/counts.txt"
+          node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1])); if(c.programs!==36||c.runs!==11556||c.rejected!==14||c.success+c.indexErrors+c.budgetErrors!==c.runs)process.exit(1)' "$d/counts.txt"
+          git diff --exit-code HEAD --
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Fetch exact entire public source and run original gate
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.net.git 41b1eeec78972b2f0dc5213912fe9349f4375ba3
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '41b1eeec78972b2f0dc5213912fe9349f4375ba3'
+          test "$(git hash-object '.github/workflows/managed-compiled-array.yml')" = '80428a86658be21aace811137bfcfdc573078d79'
+          test "$(git hash-object 'verification/managed-array-guest-v1/corpus.mjs')" = '82c95d16096831ae92a4ee32d5645b28c8fb53d4'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          export EXPECTED_HEAD='41b1eeec78972b2f0dc5213912fe9349f4375ba3'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = 2bf695acd00b0e76e3b8f50d23d71efbc15fb246
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = f621f17901f8f2e268ccf3ae7cd8091b8163b656
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/GrowingArrayBackingV1.cs')" = 5489148dd71225b3c432da365b148eddcbac23f6
+          test "$(git hash-object 'compiler/Ores.Net.Compiler.Core/GrowingArrayGuestEmitterV1.cs')" = 45ebedfad3e45099d5c2bc313b9c3d6e63b29249
+          test "$(git hash-object 'verification/managed-array-guest-v1/corpus.mjs')" = 82c95d16096831ae92a4ee32d5645b28c8fb53d4
+          test "$(git hash-object 'compiler/Ores.Net.Compiler/Program.cs')" = 0b25f17e77569b278b06bedef6433b2af81368e7
+          dotnet --list-sdks
+          dotnet publish compiler/Ores.Net.Compiler/Ores.Net.Compiler.csproj -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/compiler"
+          file "$RUNNER_TEMP/compiler/oresnet" | grep -F 'ELF 64-bit'
+          d="$RUNNER_TEMP/guest"
+          node verification/managed-array-guest-v1/corpus.mjs net "$d" "$RUNNER_TEMP/compiler/oresnet"
+          cp runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs runtime/Ores.Net.Runtime/GrowingArrayBackingV1.cs "$d/"
+          cat > "$d/GuestCorpus.csproj" <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AllowUnsafeBlocks>true</AllowUnsafeBlocks><InvariantGlobalization>true</InvariantGlobalization><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
+          </Project>
+          XML
+          for mode in Debug Release; do
+           dotnet build "$d/GuestCorpus.csproj" -c "$mode" --nologo
+           dotnet "$d/bin/$mode/net8.0/GuestCorpus.dll" < "$d/requests.txt" > "$RUNNER_TEMP/$mode.out"
+           diff -u "$d/expected.txt" "$RUNNER_TEMP/$mode.out"
+           echo "MANAGED_COMPILED_ARRAY_PASS mode=$mode"
+          done
+          dotnet publish "$d/GuestCorpus.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/guest-native"
+          file "$RUNNER_TEMP/guest-native/GuestCorpus" | grep -F 'ELF 64-bit'
+          "$RUNNER_TEMP/guest-native/GuestCorpus" < "$d/requests.txt" > "$RUNNER_TEMP/native.out"
+          diff -u "$d/expected.txt" "$RUNNER_TEMP/native.out"
+          echo "MANAGED_COMPILED_ARRAY_PASS mode=NativeAOT"
+          cat "$d/counts.txt"
+          node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1])); if(c.programs!==36||c.runs!==11556||c.rejected!==14||c.success+c.indexErrors+c.budgetErrors!==c.runs)process.exit(1)' "$d/counts.txt"
+          git diff --exit-code HEAD --
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Fetch exact entire public source and run original gate
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.llvm.git cfa60a21daf4e596ce161730661adc4db7c709bf
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'cfa60a21daf4e596ce161730661adc4db7c709bf'
+          test "$(git hash-object '.github/workflows/source-task-frame-pin.yml')" = '068de375002acfb0f5d3db9e6de6c75c78eb4d53'
+          test "$(git hash-object 'tests/source_actor_task_await_driver.c')" = 'd40b2988a3a4ea7123a342d6f70f5e2268188139'
+          test "$(git hash-object 'tests/source_actor_task_await_e2e.py')" = '4b39c008e2db9d26cda3b4c0483f540ffade8c63'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          export EXPECTED_HEAD='cfa60a21daf4e596ce161730661adc4db7c709bf'
+          sudo apt-get update && sudo apt-get install -y llvm-dev clang binutils
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "cfa60a21daf4e596ce161730661adc4db7c709bf"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          cmake -S . -B "$RUNNER_TEMP/build" -DBUILD_TESTING=OFF -DLLVM_DIR="$(llvm-config --cmakedir)" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/build" --target oreslang-llvmc --parallel 2
+          for profile in release sanitize; do
+            python3 tests/source_actor_task_await_e2e.py --compiler "$RUNNER_TEMP/build/oreslang-llvmc" --clang clang --root "$PWD" --profile "$profile" | tee "$RUNNER_TEMP/$profile.log"
+            grep -E '^COMPILED_TASK_FRAME_PIN_PASS acquired=[1-9][0-9]* released=[1-9][0-9]*$' "$RUNNER_TEMP/$profile.log"
+            python3 - "$RUNNER_TEMP/$profile.log" <<'PY'
+          import pathlib,re,sys
+          s=pathlib.Path(sys.argv[1]).read_text()
+          m=re.findall(r'^COMPILED_TASK_AFFINE_PIN_PASS unique=([1-9][0-9]*) settled=([1-9][0-9]*) outstanding=0$',s,re.M)
+          if len(m)!=1 or m[0][0]!=m[0][1]: raise SystemExit("missing or inconsistent affine receipt")
+          PY
+          done
+          git diff --exit-code HEAD --
