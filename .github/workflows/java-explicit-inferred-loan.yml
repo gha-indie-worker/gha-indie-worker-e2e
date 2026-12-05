@@ -14,8 +14,8 @@ jobs:
           persist-credentials: false
       - name: Fetch exact public source head and verify tree
         env:
-          SOURCE_HEAD: '66236fb1990c1af31739ff6feda19878c3d7de9a'
-          SOURCE_TREE: 'c0ca72d90e9f1d2cd5930d8da22932c4ff2d9de6'
+          SOURCE_HEAD: '5c099bca46928159747393fb0e2df2891fc5a05d'
+          SOURCE_TREE: 'f1aee806899c560739379b4ddbc2c1e45ae2d5d8'
         run: |
           set -euo pipefail
           git init source
@@ -33,7 +33,7 @@ jobs:
         working-directory: source
         run: |
           set -euo pipefail
-          mvn -B -ntp -Dmaven.compiler.release=25 -Dtest=OwnershipAndClosureTest test
+          mvn -B -ntp -Dtest=OwnershipAndClosureTest test
           test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
           test "$(git write-tree)" = "$SOURCE_TREE"
           test -z "$(git status --porcelain --untracked-files=all)"
