@@ -1,0 +1,28 @@
+name: Atto reconciled typed retention witness
+on:
+  push:
+    branches: [ci/atto-retention-reconciled-1469-20261205]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Exact public integrated compiler
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git a259fbf4b8a0ca3ad62582cb858897032cfd1c84
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = a259fbf4b8a0ca3ad62582cb858897032cfd1c84
+          test "$(git -C compiler rev-parse HEAD^{tree})" = f44488a71aa7378b18411a7cc0dfb9ff36449463
+      - name: Focused compiler and guest tests
+        working-directory: compiler
+        run: |
+          set -euo pipefail
+          cargo test --locked --test escape_new_site_seed --test allocation_census
+          cargo build --locked --bin attoc
+          node tests/escape-new-seed-guest.mjs target/debug/attoc
+          node tests/allocation-census-capacity.mjs target/debug/attoc
+          cargo test --locked --release --test escape_new_site_seed
