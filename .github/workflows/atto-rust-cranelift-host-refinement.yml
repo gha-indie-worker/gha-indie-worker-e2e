@@ -143,3 +143,48 @@ jobs:
           '
           test "$(git rev-parse HEAD)" = d9bcc532139844cee8eb8733c5257f383e348e43
           test "$(git hash-object pom.xml)" = 0f5ebf6af1012486c900432a9e7090a9abf2593c
+
+  java_base_diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Fetch exact Java PR base commit for matched diagnostic
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init java-base
+          git -C java-base -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git 0bc57e8340a520c2df38e698ea0182a19f6d1a19
+          git -C java-base checkout --detach FETCH_HEAD
+          test "$(git -C java-base rev-parse HEAD)" = 0bc57e8340a520c2df38e698ea0182a19f6d1a19
+          test "$(git -C java-base hash-object pom.xml)" = f870bfe746a0d6f3f567d21839952ec301dec906
+          grep -F '<maven.compiler.release>21</maven.compiler.release>' java-base/pom.xml
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Matched baseline with diagnostic release 22 override
+        working-directory: java-base
+        run: |
+          set -euo pipefail
+          java -version
+          timeout 900s mvn -B -ntp clean test -Dmaven.compiler.release=22
+          ruby -rrexml/document -e '
+            files = Dir.glob("**/target/surefire-reports/TEST-*.xml")
+            abort "no Surefire reports" if files.empty?
+            total = 0
+            failures = 0
+            errors = 0
+            files.each do |file|
+              root = REXML::Document.new(File.read(file)).root
+              total += root.attributes["tests"].to_i
+              failures += root.attributes["failures"].to_i
+              errors += root.attributes["errors"].to_i
+            end
+            puts "JAVA_BASELINE tests=#{total} failures=#{failures} errors=#{errors}"
+          '
+          test "$(git rev-parse HEAD)" = 0bc57e8340a520c2df38e698ea0182a19f6d1a19
