@@ -1,0 +1,42 @@
+name: Atto compiled Array backing corpus
+on:
+  push:
+    branches: ['ci/atto-compiled-array-corpus-dec05']
+permissions:
+  contents: read
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact public corpus and merged compiler plus hosts
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 92db10babca580631a1091817e12816b77a7f541
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 92db10babca580631a1091817e12816b77a7f541
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/growing-array-host-backed-v1/qualify.mjs)" = 9f736834fe9ea3a500449686e82166ceea7f32b3
+          export GIT_TERMINAL_PROMPT=0
+          fetch_public() {
+            git init -q "$RUNNER_TEMP/$1"
+            git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/atto-source.$1.git" "$2"
+            git -C "$RUNNER_TEMP/$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/$1" rev-parse HEAD)" = "$2"
+            git -C "$RUNNER_TEMP/$1" log -1 --format='DEPENDENCY_HEAD_TREE %H %T'
+          }
+          fetch_public rs 281df5474027c203a9cb8d7f74f7606ee85cca5e
+          fetch_public js 582e53313458828df185954c59b8570fe83c4246
+          fetch_public wasm ca282d2ba640d5ef19e5e07364ee34b48b2f52e2
+          test "$(git hash-object "$RUNNER_TEMP/rs/src/sequence_index_guest.rs")" = c6957771ba5ce4da75f66ebe9bc30792bba59ca2
+          for b in js wasm; do
+            test "$(git hash-object "$RUNNER_TEMP/$b/src/growing-array-guest-runner-v1.mjs")" = 5010b5e841b1c33ca70ed21a561c2bd28c65f55e
+            test "$(git hash-object "$RUNNER_TEMP/$b/src/multi-pool-reservation-ledger-v1.mjs")" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          done
+          cargo build --locked --manifest-path "$RUNNER_TEMP/rs/Cargo.toml" --bin attoc
+          node verification/growing-array-host-backed-v1/qualify.mjs "$RUNNER_TEMP/rs/target/debug/attoc" "$RUNNER_TEMP/js/src/growing-array-guest-runner-v1.mjs" "$RUNNER_TEMP/wasm/src/growing-array-guest-runner-v1.mjs" > "$RUNNER_TEMP/corpus.json"
+          cat "$RUNNER_TEMP/corpus.json"
+          node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));if(x.modules!==32||x.invocations!==4608||x.backends!==2||x.success+x.indexErrors+x.budgetErrors!==4608||Math.min(x.success,x.indexErrors,x.budgetErrors,x.lines)<=0)process.exit(1);console.log("COMPILED_ARRAY_CORPUS_PASS")' "$RUNNER_TEMP/corpus.json"
