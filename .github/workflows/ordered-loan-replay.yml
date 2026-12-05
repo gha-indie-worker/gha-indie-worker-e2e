@@ -1,0 +1,26 @@
+name: Exact public ordered loan verifier replay
+on:
+  push:
+    branches: ['ci/ordered-loan-formatted-20261205']
+permissions:
+  contents: read
+jobs:
+  loans:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact source and ordered loan tests
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-borrow-checker.rs.git 6ef72ad2dbbb273edce7a4f319144b974845961d
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 6ef72ad2dbbb273edce7a4f319144b974845961d
+          test "$(git hash-object tests/ordered_call_loan_refinement_v1.rs)" = 6e5e6d4263443a9b111b9629c7041a9297ed5b63
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          node formal/ordered-call-loan-admission-v1.mjs
+          cargo test --locked --test ordered_call_loan_refinement_v1
+          cargo fmt --all -- --check
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
