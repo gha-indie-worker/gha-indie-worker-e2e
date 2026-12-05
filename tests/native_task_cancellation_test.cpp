@@ -470,7 +470,64 @@ static void captured_callback_lifetime_retirement_barrier() {
     inherited_parent->retire();
 }
 
+// Late immediate delivery is debt if admitted before the retirement fence.
+static void immediate_callback_lifetime_retirement_barrier() {
+    for (bool observer : {false, true}) {
+        auto parent = TaskCancellation::root();
+        auto child = parent->child();
+        assert(child->cancel());
+        std::promise<void> entered, release;
+        auto ready = entered.get_future();
+        auto released = release.get_future().share();
+        std::atomic<unsigned> notices{0};
+        assert(!parent->seal_and_observe_child_quiescence([&] { ++notices; }));
+        std::thread late([&] {
+            auto hold = [&] { entered.set_value(); released.wait(); };
+            if (observer) child->on_cancel(hold); else child->on_revoke(hold);
+        });
+        ready.wait();
+        child->retire();
+        const bool early = notices.load() != 0;
+        release.set_value();
+        late.join();
+        assert(!early);
+        assert(notices.load() == 1);
+        parent->retire();
+    }
+    // Nested dispatch queues the immediate callback. The current cancellation
+    // batch can return before that queued callback, but must not detach.
+    auto parent = TaskCancellation::root();
+    auto child = parent->child();
+    unsigned notices = 0, calls = 0;
+    assert(!parent->seal_and_observe_child_quiescence([&] { ++notices; }));
+    child->on_revoke([&] {
+        child->on_revoke([&] { assert(notices == 0); ++calls; });
+        child->retire();
+        assert(notices == 0);
+    });
+    assert(child->cancel());
+    assert(calls == 1 && notices == 1);
+    parent->retire();
+
+    // Throwing immediate callback still releases its obligation.
+    auto p = TaskCancellation::root();
+    auto c = p->child();
+    assert(c->cancel());
+    unsigned count = 0;
+    assert(!p->seal_and_observe_child_quiescence([&] { ++count; }));
+    bool threw = false;
+    try { c->on_revoke([&] { c->retire(); assert(count == 0); throw std::runtime_error("late"); }); }
+    catch (const std::runtime_error&) { threw = true; }
+    assert(threw && count == 1);
+    p->retire();
+    // After physical detach, immediate revocation remains callable, but
+    // cannot reopen the lifetime relation or repeat parent notification.
+    c->on_revoke([&] { ++calls; });
+    assert(calls == 2 && count == 1);
+}
+
 int main() {
+    immediate_callback_lifetime_retirement_barrier();
     captured_callback_lifetime_retirement_barrier();
     registration_identity_exhaustion();
     propagation_and_first_reason();

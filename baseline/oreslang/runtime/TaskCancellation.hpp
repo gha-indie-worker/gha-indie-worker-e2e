@@ -60,6 +60,7 @@ public:
             result->cancellation_reason_ = cancellation_reason_;
             result->cancelled_ = true;
             result->revocation_complete_ = true;
+            result->cancellation_delivery_complete_ = true;
         } else {
             result->owner_ = shared_from_this();
             children_.emplace(result.get(), result);
@@ -175,6 +176,21 @@ public:
                 }
             }
             deliver_all(observers, first_failure);
+            // Captured cancellation callbacks have returned. A reentrant
+            // retire() may have fenced the authority already; only now may
+            // its lifetime parent be notified, and never under graph_mutex.
+            for (const Ptr& node : marked) {
+                std::function<void()> notify;
+                {
+                    std::lock_guard<std::mutex> guard(graph_mutex());
+                    node->cancellation_delivery_complete_ = true;
+                    notify = node->finish_lifetime_retirement_locked();
+                }
+                if (notify) {
+                    try { notify(); }
+                    catch (...) { if (!first_failure) first_failure = std::current_exception(); }
+                }
+            }
             if (first_failure) std::rethrow_exception(first_failure);
         });
         return true;
@@ -195,7 +211,8 @@ public:
             detached_links.swap(upstream_links_);
             if (Ptr owner = owner_.lock()) owner->children_.erase(this);
             owner_.reset();
-            notify_lifetime_parent = detach_lifetime_parent_locked();
+            // Fence admission immediately but retain lifetime membership
+            // until the captured cancellation batch and retirement work finish.
 
             /*
              * Retiring a Task authority must revoke its outstanding native
@@ -214,7 +231,15 @@ public:
         deliver_all(retire_revokers, first_failure);
         for (const auto& registration : detached_observers) registration->close();
         for (const auto& registration : detached_links) registration->close();
-        if (notify_lifetime_parent) notify_lifetime_parent();
+        {
+            std::lock_guard<std::mutex> guard(graph_mutex());
+            retirement_cleanup_complete_ = true;
+            notify_lifetime_parent = finish_lifetime_retirement_locked();
+        }
+        if (notify_lifetime_parent) {
+            try { notify_lifetime_parent(); }
+            catch (...) { if (!first_failure) first_failure = std::current_exception(); }
+        }
         if (first_failure) std::rethrow_exception(first_failure);
     }
 
@@ -335,6 +360,15 @@ private:
         return Subscription(std::move(registration));
     }
 
+    // Logical retirement is nonblocking, including from within a callback.
+    // This covers stored hooks captured by cancel/retire, not arbitrary late
+    // on_revoke calls or physical resources owned by external schedulers.
+    std::function<void()> finish_lifetime_retirement_locked() {
+        if (!retired_ || !retirement_cleanup_complete_ ||
+                (cancelled_ && !cancellation_delivery_complete_)) return {};
+        return detach_lifetime_parent_locked();
+    }
+
     std::function<void()> detach_lifetime_parent_locked() {
         Ptr previous = lifetime_parent_.lock();
         lifetime_parent_.reset();
@@ -414,6 +448,8 @@ private:
     bool retired_ = false;
     bool cancelled_ = false;
     bool revocation_complete_ = false;
+    bool cancellation_delivery_complete_ = false;
+    bool retirement_cleanup_complete_ = false;
     std::string cancellation_reason_;
 };
 

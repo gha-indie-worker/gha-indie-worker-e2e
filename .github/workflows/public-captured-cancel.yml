@@ -20,10 +20,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git hash-object src/main/cpp/oreslang/runtime/TaskCancellation.hpp)" = 45692747acab8f3414d922b8b3aea1f23202ccda
-          test "$(git hash-object tests/native_task_cancellation_test.cpp)" = a01a30c4896724c2fefe4659ada89c21aa07f01c
-          test "$(git hash-object baseline/oreslang/runtime/TaskCancellation.hpp)" = 252d0246b0b69f1a0ebc8d985fea2e4713502904
-          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.llvm head=527dd0bbfc92ca15391a0b1b70dbd7d4e586d97f tree=8ba2c778c1f1e58ebaf4c33c0698e3717d2e2ed4'
+          test "$(git hash-object src/main/cpp/oreslang/runtime/TaskCancellation.hpp)" = 0eff6ef8a2d5507f71b4a62e5b6071957f880b3a
+          test "$(git hash-object tests/native_task_cancellation_test.cpp)" = 2ccb712aa286a7c78a0e5475da32612b2f5acf00
+          test "$(git hash-object baseline/oreslang/runtime/TaskCancellation.hpp)" = 45692747acab8f3414d922b8b3aea1f23202ccda
+          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.llvm head=436822d5c5b8fd683732444f2711a32e28588a97 tree=6e81bb047d7948b48a2b735836256f91cce63beb'
           git log -1 --format='CARRIER %H %T'
           ${{ matrix.compiler }} --version
       - name: Require original header to fail new regression
@@ -57,3 +57,10 @@ jobs:
             echo "ACTUAL_CAPTURED_CANCEL_PASS $CXX $mode"
           done
           git diff --exit-code HEAD
+      - name: ThreadSanitizer actual suite (GCC)
+        if: matrix.compiler == 'g++'
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=thread -fno-pie -no-pie -Isrc/main/cpp tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/tsan"
+          TSAN_OPTIONS=halt_on_error=1 timeout 90s "$RUNNER_TEMP/tsan"
+          echo 'ACTUAL_IMMEDIATE_CANCEL_TSAN_PASS'

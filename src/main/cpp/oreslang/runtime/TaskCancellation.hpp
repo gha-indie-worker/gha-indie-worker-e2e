@@ -331,6 +331,7 @@ private:
 
         bool deliver = false;
         bool discard = false;
+        bool track_immediate = false;
         {
             std::lock_guard<std::mutex> guard(graph_mutex());
             /*
@@ -341,6 +342,16 @@ private:
             discard = retired_ && !revoke;
             deliver = (retired_ && revoke) ||
                       (!retired_ && cancelled_ && (revoke || revocation_complete_));
+            // An immediate callback admitted before the logical retirement
+            // fence still owns a delivery obligation, even when dispatch()
+            // queues it reentrantly. Post-fence cleanup has no lifetime
+            // admission authority and does not reopen detached membership.
+            if (deliver && !retired_) {
+                if (immediate_delivery_debt_ == std::numeric_limits<std::size_t>::max())
+                    throw std::overflow_error("immediate callback debt exhausted");
+                ++immediate_delivery_debt_;
+                track_immediate = true;
+            }
             if (!discard && !deliver) {
                 // IDs are only compared inside this authority. Allocate in
                 // insertion order under the graph lock; immediate delivery
@@ -356,15 +367,42 @@ private:
             }
         }
         if (discard) registration->close();
-        else if (deliver) dispatch([registration] { registration->deliver(); });
+        else if (deliver) {
+            if (track_immediate) {
+                // Keep the authority alive through queued delivery. Exceptions
+                // from user hooks must not strand the completion obligation.
+                dispatch([registration, authority = shared_from_this()] {
+                    std::exception_ptr first_failure;
+                    try { registration->deliver(); }
+                    catch (...) { first_failure = std::current_exception(); }
+                    try { authority->finish_immediate_delivery(); }
+                    catch (...) { if (!first_failure) first_failure = std::current_exception(); }
+                    if (first_failure) std::rethrow_exception(first_failure);
+                });
+            } else {
+                dispatch([registration] { registration->deliver(); });
+            }
+        }
         return Subscription(std::move(registration));
     }
 
+    void finish_immediate_delivery() {
+        std::function<void()> notify;
+        {
+            std::lock_guard<std::mutex> guard(graph_mutex());
+            if (immediate_delivery_debt_ == 0)
+                throw std::logic_error("immediate callback debt underflow");
+            --immediate_delivery_debt_;
+            notify = finish_lifetime_retirement_locked();
+        }
+        if (notify) notify();
+    }
+
     // Logical retirement is nonblocking, including from within a callback.
-    // This covers stored hooks captured by cancel/retire, not arbitrary late
-    // on_revoke calls or physical resources owned by external schedulers.
+    // Covers captured hooks and immediate delivery admitted before retirement,
+    // not post-fence cleanup or external scheduler resources.
     std::function<void()> finish_lifetime_retirement_locked() {
-        if (!retired_ || !retirement_cleanup_complete_ ||
+        if (!retired_ || !retirement_cleanup_complete_ || immediate_delivery_debt_ != 0 ||
                 (cancelled_ && !cancellation_delivery_complete_)) return {};
         return detach_lifetime_parent_locked();
     }
@@ -450,6 +488,7 @@ private:
     bool revocation_complete_ = false;
     bool cancellation_delivery_complete_ = false;
     bool retirement_cleanup_complete_ = false;
+    std::size_t immediate_delivery_debt_ = 0;
     std::string cancellation_reason_;
 };
 
