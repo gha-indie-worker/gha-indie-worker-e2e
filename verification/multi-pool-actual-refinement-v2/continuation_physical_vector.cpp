@@ -53,7 +53,7 @@ struct Backing{
   if(live==0){trace.event("release_end");released=true;}
  }
 };
-using Scope=atto_multi_pool_v1::ScopedAllocation<2,2,Backing>;
+using Scope=atto_multi_pool_v1::ScopedAllocation<2,3,Backing>;
 int main(int argc,char** argv){
  require(argc==2,"case required");std::string_view mode=argv[1];
  require(mode=="running"||mode=="queued"||mode=="migrate"||mode=="fail1"||mode=="fail2","unknown case");
