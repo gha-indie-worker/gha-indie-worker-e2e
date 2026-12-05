@@ -1,0 +1,55 @@
+name: Exact Rust and Cranelift Loom retained reclaim
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-loom-retained-reclaim-restacks-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  rs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git bff145dd0a0726befc30b2989833dfcb3a6f647e
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = bff145dd0a0726befc30b2989833dfcb3a6f647e
+          test "$(git -C source write-tree)" = 957f8ad26a16b6a9d9eca1125542c5d3da70f91d
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Execute actual source-local locked Loom history checks
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "bff145dd0a0726befc30b2989833dfcb3a6f647e"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          timeout 300 cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --test reclaim_history -- --nocapture | tee "$RUNNER_TEMP/receipt"
+          grep -F '5 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.cranelift.git 6324e06ab3fde0abac9d60996a057b74cebff5bc
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 6324e06ab3fde0abac9d60996a057b74cebff5bc
+          test "$(git -C source write-tree)" = dec1dedb904985667f5611fe06b53ac0f426c38b
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Execute actual source-local locked Loom history checks
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "6324e06ab3fde0abac9d60996a057b74cebff5bc"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          timeout 300 cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --test reclaim_history -- --nocapture | tee "$RUNNER_TEMP/receipt"
+          grep -F '5 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
