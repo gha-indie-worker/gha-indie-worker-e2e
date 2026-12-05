@@ -1,43 +1,25 @@
-name: Exact current Forge and locality proof replay
+name: Exact public cache retirement credit proof
 on:
   push:
-    branches: ['ci/atto-current-forge-cache-20261205']
+    branches: ['ci/atto-cache-retirement-credit-20261205']
 permissions:
   contents: read
 jobs:
-  forge:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - name: Exact public source and material gates
-        run: |
-          set -euo pipefail
-          git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.forge.git 043bccee4286093f3355c5a072a2e52985a335db
-          git -C source checkout --detach FETCH_HEAD
-          cd source
-          test "$(git rev-parse HEAD)" = 043bccee4286093f3355c5a072a2e52985a335db
-          git log -1 --format='SOURCE_HEAD_TREE %H %T'
-          cmake -S . -B "$RUNNER_TEMP/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-          cmake --build "$RUNNER_TEMP/build" --target oresforge --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/build" -R '^forge_native_checked_(cancellation|distributivity)$' --output-on-failure --verbose
-          git diff --exit-code HEAD --
-          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
   cache:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
-      - name: Exact public source and material gates
+      - name: Exact public source and all reference checks
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git ac375c38ba41d2e68b1cb408094007729c72186f
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 1e2ef5ace42f7f343683f1affdabcc974c4906c6
           git -C source checkout --detach FETCH_HEAD
           cd source
-          test "$(git rev-parse HEAD)" = ac375c38ba41d2e68b1cb408094007729c72186f
-          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git rev-parse HEAD)" = 1e2ef5ace42f7f343683f1affdabcc974c4906c6
+          test "$(git hash-object .github/workflows/actor-cache-locality-reference.yml)" = b0e231104c847e6367e09cbbbdcc642e68ae0a43
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "ac375c38ba41d2e68b1cb408094007729c72186f"
+          test "$(git rev-parse HEAD)" = "1e2ef5ace42f7f343683f1affdabcc974c4906c6"
           git log -1 --format='SOURCE_HEAD_TREE %H %T'
           test "$(git hash-object formal/ActorCacheBudget64.smt2)" = 7d18b0e02bde3779e81be576e9f3e4ef63b1701b
           test "$(git hash-object tests/actor-cache-locality-admission-v1.mjs)" = aca1871f31cf2fdee789e6f93449d02456de76d8
@@ -59,8 +41,21 @@ jobs:
           timeout 60s z3 -smt2 formal/ActorCacheBudget64.smt2 > "$RUNNER_TEMP/cache.out" 2> "$RUNNER_TEMP/cache.err"
           test ! -s "$RUNNER_TEMP/cache.err"
           printf '%s\n' unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/cache.out"
-          echo ACTOR_CACHE_REFERENCE_PASS unsat=4 sat=2
+          test "$(git hash-object tests/actor-cache-locality-cas-v1.mjs)" = 636f288ff1ef787eb7660e7590c2c51bba29788c
+          test "$(git hash-object formal/ActorCacheRetirementCredit64.smt2)" = 69d384093b670dacad04b5288b45444d8b676c61
+          node tests/actor-cache-locality-cas-v1.mjs > "$RUNNER_TEMP/cas.json"
+          node --input-type=module - "$RUNNER_TEMP/cas.json" <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const c=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          assert.deepEqual([c.states,c.edges,c.commits,c.retries,c.denials,c.terminal,c.forced_cleanup],[398,816,228,272,88,40,176]);
+          assert.deepEqual(c.killed.map(x=>x.mutant),['no_compare','lost_accounting','no_cleanup_credit']);
+          assert(c.killed.every(x=>typeof x.witness==='string'&&x.witness.length>0));
+          console.log(JSON.stringify(c));
+          JS
+          timeout 60s z3 -smt2 formal/ActorCacheRetirementCredit64.smt2 > "$RUNNER_TEMP/credit.out" 2> "$RUNNER_TEMP/credit.err"
+          test ! -s "$RUNNER_TEMP/credit.err"
+          printf '%s\n' unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/credit.out"
+          echo ACTOR_CACHE_REFERENCE_PASS unsat=8 sat=4
           test -z "$(git status --porcelain --untracked-files=all)"
-          node tests/actor-cache-locality-cas-v1.mjs
-          git diff --exit-code HEAD --
           git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
