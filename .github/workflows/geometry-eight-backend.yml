@@ -16,16 +16,16 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git '7302cc82bc79919293ac5763f047ebb315825e34'
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git '18534d53717b579721ea66018172f88a392fa5f9'
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = '7302cc82bc79919293ac5763f047ebb315825e34'
-          test "$(git -C source write-tree)" = '417d93c96c04debc55a5b2a71593696b729e4714'
+          test "$(git -C source rev-parse HEAD)" = '18534d53717b579721ea66018172f88a392fa5f9'
+          test "$(git -C source write-tree)" = '98ffe883b426c505b59cebd5cf29a343f7cb79b3'
           test "$(git -C source hash-object src/index_loan_ranges_v1.rs)" = '003495f496e7af09b85f469b05574b6595f188ce'
           rustc --edition=2021 --test -O -D warnings source/src/index_loan_ranges_v1.rs -o "$RUNNER_TEMP/rs-opt"
           "$RUNNER_TEMP/rs-opt" --nocapture
           rustc --edition=2021 --test -C overflow-checks=yes -D warnings source/src/index_loan_ranges_v1.rs -o "$RUNNER_TEMP/rs-checked"
           "$RUNNER_TEMP/rs-checked" --nocapture
-          test "$(git -C source write-tree)" = '417d93c96c04debc55a5b2a71593696b729e4714'
+          test "$(git -C source write-tree)" = '98ffe883b426c505b59cebd5cf29a343f7cb79b3'
   cranelift:
     runs-on: ubuntu-24.04
     steps:
@@ -56,10 +56,10 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.forge.git 'f0bfef06482c96e171cc8fb38b5d9d05c6c55673'
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.forge.git '549fba85f63c6c67c01d979342eef2abd63c3ed4'
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = 'f0bfef06482c96e171cc8fb38b5d9d05c6c55673'
-          test "$(git -C source write-tree)" = 'b3df3d0f88269cd0bd2c029e6b9fde2c0d1b9cef'
+          test "$(git -C source rev-parse HEAD)" = '549fba85f63c6c67c01d979342eef2abd63c3ed4'
+          test "$(git -C source write-tree)" = '8f65ed50801661fdd92a06dccd100d041d8253bb'
           test "$(git -C source hash-object include/atto/index_loan_ranges_v1.hpp)" = 'b3cd1dfaeeb32f9acb779ca75ba7f0de7f342a23'
           test "$(git -C source hash-object verification/index_loan_field_lanes_v1_test.cpp)" = '14d873d82bf91560e50eda4cb49c4e8598d45183'
           for compiler in g++ clang++; do
@@ -78,10 +78,10 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.llvm.git '06865344f18e3c7e12c457021b515a2de2512a4e'
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.llvm.git '8af1ccf06677d2905bb55001b426efcaac5fdf74'
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = '06865344f18e3c7e12c457021b515a2de2512a4e'
-          test "$(git -C source write-tree)" = '9116da55f231d3d5336291d7d40d079758682a33'
+          test "$(git -C source rev-parse HEAD)" = '8af1ccf06677d2905bb55001b426efcaac5fdf74'
+          test "$(git -C source write-tree)" = 'a7c697ae9f8f2f6eaf18eb345a09fedc6f37b4ff'
           test "$(git -C source hash-object native/include/atto/index_loan_ranges_v1.hpp)" = 'b3cd1dfaeeb32f9acb779ca75ba7f0de7f342a23'
           test "$(git -C source hash-object verification/index_loan_field_lanes_v1_test.cpp)" = '14d873d82bf91560e50eda4cb49c4e8598d45183'
           for compiler in g++ clang++; do
@@ -104,10 +104,10 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git '8ee046bb17b0a54812e255dcfc040a94966806e5'
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git '9cf187bd8f190621f5ad6fc6ff8ab019377c4af1'
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = '8ee046bb17b0a54812e255dcfc040a94966806e5'
-          test "$(git -C source write-tree)" = '7f867700752d6a309f62e974f4491b496979e304'
+          test "$(git -C source rev-parse HEAD)" = '9cf187bd8f190621f5ad6fc6ff8ab019377c4af1'
+          test "$(git -C source write-tree)" = '9af7c07aced1aa2869c797db8d2c014a8fc07309'
           test "$(git -C source hash-object src/main/java/dev/atto/compiler/lifetime/IndexLoanLayoutV1.java)" = '37f5c85f83acbb9ac8bfef9882cb4b25d9d4107b'
           test "$(git -C source hash-object verification/IndexLoanFieldLanesV1Proof.java)" = '001ae545e80b6db60a6b1a1b1947ef159b2c5ffa'
           mkdir -p "$RUNNER_TEMP/classes"
@@ -126,10 +126,10 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.net.git '9ce14e37d8498528aff7726bdc512d42a551de6a'
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.net.git 'abb2fe39b4e242116c7b0d48657a7f0840d22949'
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = '9ce14e37d8498528aff7726bdc512d42a551de6a'
-          test "$(git -C source write-tree)" = '41c731b0b672dc041feea87af658187527b896a3'
+          test "$(git -C source rev-parse HEAD)" = 'abb2fe39b4e242116c7b0d48657a7f0840d22949'
+          test "$(git -C source write-tree)" = 'cc2e534828bffc157a500bc13672a329338b6d00'
           test "$(git -C source hash-object compiler/Atto.Cil.Compiler/IndexLoanLayoutV1.cs)" = '7c9ce09e04dc6fdf62bf352c3a2ccf7eafbb8911'
           test "$(git -C source hash-object verification/index-loan-ranges-v1/Program.cs)" = 'e0f4d96e473f7e94aa65951c92cadc9dbeefcf9c'
           dotnet run --project source/verification/index-loan-ranges-v1/IndexLoanRangesV1Proof.csproj -c Release
@@ -145,10 +145,10 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.wasm.git '5c25cf74dbfab8b625c3c289fb2bdc373d5a75a5'
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.wasm.git 'ecc5e7fbc2752f4cf45629e7a0750ee2c538c459'
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = '5c25cf74dbfab8b625c3c289fb2bdc373d5a75a5'
-          test "$(git -C source write-tree)" = 'e399a5574775856254db434cb1ad011c7f8e7ca6'
+          test "$(git -C source rev-parse HEAD)" = 'ecc5e7fbc2752f4cf45629e7a0750ee2c538c459'
+          test "$(git -C source write-tree)" = 'e9538820cfab8d6e78f58f959e55d4387d68a850'
           test "$(git -C source hash-object src/index-loan-ranges-v1.mjs)" = 'becb52eec14cb761f9f80a6130fcdf34c4759822'
           test "$(git -C source hash-object tests/index-loan-field-lanes-v1.test.mjs)" = 'ef4c6aaf08bfdb78772931dcd8b88f3670b1345d'
           node --test source/tests/index-loan-field-lanes-v1.test.mjs
@@ -167,10 +167,10 @@ jobs:
         run: |
           set -euo pipefail
           git init source
-          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git 'd067338226012e659b8626e33e62cc6e8760d322'
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git '79b81a315c667c3ed7b8641cbe7eab8821da5f40'
           git -C source checkout --detach FETCH_HEAD
-          test "$(git -C source rev-parse HEAD)" = 'd067338226012e659b8626e33e62cc6e8760d322'
-          test "$(git -C source write-tree)" = 'f64f888f902a481e5c3f9c69d0afc5a8ab871c24'
+          test "$(git -C source rev-parse HEAD)" = '79b81a315c667c3ed7b8641cbe7eab8821da5f40'
+          test "$(git -C source write-tree)" = '6d2e402ee7a72a8c63df20d16cbe84743c1e91f1'
           test "$(git -C source hash-object src/index-loan-ranges-v1.mjs)" = '547381ccd7347956db5fbac0e37583991b32b461'
           test "$(git -C source hash-object tests/index-loan-field-lanes-v1.test.mjs)" = '3fd3d4d367386b7a5020bc44dc45b118d3352286'
           node --test source/tests/index-loan-field-lanes-v1.test.mjs
