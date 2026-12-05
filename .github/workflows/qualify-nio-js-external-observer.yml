@@ -1,0 +1,65 @@
+name: Exact public NIO and compiled ready backpressure
+on:
+  pull_request:
+    paths: ['.github/workflows/qualify-nio-js-external-observer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Exact full public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.java.git cf28f8127e3033d8066f6b0d2b95f6351c14e241
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'cf28f8127e3033d8066f6b0d2b95f6351c14e241'
+          test "$(git hash-object 'src/test/java/dev/oreslang/runtime/NioReadinessGroupTest.java')" = '337aa73c501c4d42a0fc9a226dc19edd2736924b'
+          test "$(git hash-object '.github/workflows/java-nio-stall-peer-rearm.yml')" = 'ace5a9801318a7d1669dc3bf8b68ba8405685493'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "cf28f8127e3033d8066f6b0d2b95f6351c14e241"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless maven
+          export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+          export PATH="$JAVA_HOME/bin:$PATH"
+          mvn -B -Dtest=NioReadinessGroupTest test | tee "$RUNNER_TEMP/nio"
+          grep -F 'JAVA_NIO_STALLED_PEER_REARM_PASS peers=128 profiles=2' "$RUNNER_TEMP/nio"
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          x=ET.parse('target/surefire-reports/TEST-dev.oreslang.runtime.NioReadinessGroupTest.xml').getroot()
+          assert int(x.attrib['tests']) > 0 and all(int(x.attrib[k]) == 0 for k in ['errors','failures','skipped'])
+          assert any(t.attrib['name']=='stalledReadDoesNotStarvePeerAndCancelledWatchCannotConsumeLaterReadiness' for t in x.findall('testcase'))
+          print('JAVA_NIO_SUITE_PASS tests='+x.attrib['tests'])
+          PY
+          git diff --exit-code HEAD --
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Exact full public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.js.git aab14ea8b83979a39e865a03c02e973e0dbbddd3
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'aab14ea8b83979a39e865a03c02e973e0dbbddd3'
+          test "$(git hash-object 'tests/scheduled-unwind-ready-backpressure.test.mjs')" = '2dda62aa6418205d0f82573b731beb3142e93060'
+          test "$(git hash-object '.github/workflows/js-compiled-unwind-ready-backpressure.yml')" = 'ac90a2fb1ab88d015aa57602f08fe97663c03643'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "aab14ea8b83979a39e865a03c02e973e0dbbddd3"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          node --test tests/scheduled-unwind-ready-backpressure.test.mjs | tee "$RUNNER_TEMP/js-receipt"
+          grep -F 'JS_COMPILED_READY_BACKPRESSURE_PASS histories=648 advances=6480 staged=3888 controls=1944' "$RUNNER_TEMP/js-receipt"
+          grep -F '# fail 0' "$RUNNER_TEMP/js-receipt"
+          grep -F '# skipped 0' "$RUNNER_TEMP/js-receipt"
+          git diff --exit-code HEAD --
