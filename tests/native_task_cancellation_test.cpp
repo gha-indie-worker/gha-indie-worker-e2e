@@ -378,6 +378,9 @@ static void invalid_reasons_fail_without_cancelling() {
 
 namespace oreslang::runtime {
 struct TaskCancellationTestAccess {
+    static void fail_batch_after(int remaining) {
+        TaskCancellation::fail_batch_after() = remaining;
+    }
     static void fail_next_dispatch() {
         TaskCancellation::fail_next_dispatch_preparation() = true;
     }
@@ -569,7 +572,43 @@ static void dispatch_preparation_failure_is_atomic() {
     assert(calls == 1);
 }
 
+// Reject any failure before the entire tree and dispatch entry are prepared.
+static void cancellation_batch_preparation_is_atomic() {
+    using Access = oreslang::runtime::TaskCancellationTestAccess;
+    for (int failure = 0; failure <= 4; ++failure) {
+        auto root = TaskCancellation::root();
+        auto left = root->child();
+        auto right = root->child();
+        auto leaf = left->child();
+        std::vector<TaskCancellation::Ptr> nodes{root, left, right, leaf};
+        unsigned revokes = 0, observes = 0;
+        for (auto& node : nodes) {
+            node->on_revoke([&] { ++revokes; });
+            node->on_cancel([&] { assert(revokes == 4); ++observes; });
+        }
+        if (failure < 4) Access::fail_batch_after(failure);
+        else Access::fail_next_dispatch();
+        bool rejected = false;
+        try { root->cancel("rejected"); }
+        catch (const std::bad_alloc&) { rejected = true; }
+        assert(rejected);
+        for (auto& node : nodes) {
+            assert(!node->is_cancelled());
+            assert(node->cancellation_reason().empty());
+        }
+        assert(left->is_owned_by(root) && right->is_owned_by(root));
+        assert(leaf->is_owned_by(left));
+        assert(root->owned_child_count() == 2 && left->owned_child_count() == 1);
+        assert(revokes == 0 && observes == 0);
+        assert(root->cancel("retry"));
+        assert(revokes == 4 && observes == 4);
+        for (auto& node : nodes) assert(node->cancellation_reason() == "retry");
+        leaf->retire(); left->retire(); right->retire(); root->retire();
+    }
+}
+
 int main() {
+    cancellation_batch_preparation_is_atomic();
     dispatch_preparation_failure_is_atomic();
     immediate_callback_lifetime_retirement_barrier();
     captured_callback_lifetime_retirement_barrier();

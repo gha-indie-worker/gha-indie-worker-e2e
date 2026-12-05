@@ -27,6 +27,7 @@ private:
 #endif
     struct Registration;
     using DispatchQueue = std::list<std::function<void()>>;
+    using RegistrationMap = std::map<std::uint64_t, std::shared_ptr<Registration>>;
 
 public:
     using Ptr = std::shared_ptr<TaskCancellation>;
@@ -139,69 +140,84 @@ public:
 
     bool cancel(std::string reason = "cancelled") {
         validate_reason(reason);
-        std::vector<Ptr> marked;
-        std::vector<std::shared_ptr<Registration>> revokers;
+        struct Entry {
+            Ptr node;
+            std::string reason;
+            RegistrationMap revokers;
+            RegistrationMap observers;
+        };
+        DispatchQueue prepared;
         {
             std::lock_guard<std::mutex> guard(graph_mutex());
             if (retired_ || cancelled_) return false;
 
-            std::deque<Ptr> queue;
-            queue.push_back(shared_from_this());
-            while (!queue.empty()) {
-                Ptr node = std::move(queue.front());
-                queue.pop_front();
-                if (node->cancelled_) continue;
+            // All fallible allocation precedes any authority mutation.
+            // Breadth-first discovery retains strong references and a reason
+            // copy per node, so commit needs only swaps and erases.
+            auto batch = std::make_shared<std::vector<Entry>>();
+            auto add = [&](const Ptr& node) {
+#ifdef ORESLANG_TASK_CANCELLATION_TESTING
+                auto& remaining = fail_batch_after();
+                if (remaining == 0) {
+                    remaining = -1;
+                    throw std::bad_alloc();
+                }
+                if (remaining > 0) --remaining;
+#endif
+                batch->push_back(Entry{node, reason, {}, {}});
+            };
+            add(shared_from_this());
+            for (std::size_t i = 0; i < batch->size(); ++i) {
+                Ptr node = (*batch)[i].node;
+                for (const auto& entry : node->children_) {
+                    if (!entry.second->cancelled_) add(entry.second);
+                }
+            }
+            prepare_dispatch(prepared, [batch] {
+                std::exception_ptr first_failure;
+                for (auto& entry : *batch) deliver_all(entry.revokers, first_failure);
+                {
+                    std::lock_guard<std::mutex> guard(graph_mutex());
+                    for (auto& entry : *batch) {
+                        entry.node->revocation_complete_ = true;
+                        // Observers admitted while revokers ran are included.
+                        entry.observers.swap(entry.node->observers_);
+                    }
+                }
+                for (auto& entry : *batch) deliver_all(entry.observers, first_failure);
+                for (auto& entry : *batch) {
+                    std::function<void()> notify;
+                    {
+                        std::lock_guard<std::mutex> guard(graph_mutex());
+                        entry.node->cancellation_delivery_complete_ = true;
+                        notify = entry.node->finish_lifetime_retirement_locked();
+                    }
+                    if (notify) {
+                        try { notify(); }
+                        catch (...) { if (!first_failure) first_failure = std::current_exception(); }
+                    }
+                }
+                if (first_failure) std::rethrow_exception(first_failure);
+            });
 
-                node->cancellation_reason_ = reason;
+            // Commit: no allocation, no guest calls, no lost hook ownership.
+            for (auto& entry : *batch) {
+                auto& node = entry.node;
+                node->cancellation_reason_.swap(entry.reason);
                 node->cancelled_ = true;
-                for (const auto& entry : node->children_)
-                    queue.push_back(entry.second);
                 node->children_.clear();
                 if (Ptr owner = node->owner_.lock()) owner->children_.erase(node.get());
                 node->owner_.reset();
-                append_registrations(node->revokers_, revokers);
-                node->revokers_.clear();
-                marked.push_back(std::move(node));
+                entry.revokers.swap(node->revokers_);
             }
         }
-
-        dispatch([marked = std::move(marked), revokers = std::move(revokers)]() mutable {
-            std::exception_ptr first_failure;
-            deliver_all(revokers, first_failure);
-
-            std::vector<std::shared_ptr<Registration>> observers;
-            {
-                std::lock_guard<std::mutex> guard(graph_mutex());
-                for (const Ptr& node : marked) {
-                    node->revocation_complete_ = true;
-                    append_registrations(node->observers_, observers);
-                    node->observers_.clear();
-                }
-            }
-            deliver_all(observers, first_failure);
-            // Captured cancellation callbacks have returned. A reentrant
-            // retire() may have fenced the authority already; only now may
-            // its lifetime parent be notified, and never under graph_mutex.
-            for (const Ptr& node : marked) {
-                std::function<void()> notify;
-                {
-                    std::lock_guard<std::mutex> guard(graph_mutex());
-                    node->cancellation_delivery_complete_ = true;
-                    notify = node->finish_lifetime_retirement_locked();
-                }
-                if (notify) {
-                    try { notify(); }
-                    catch (...) { if (!first_failure) first_failure = std::current_exception(); }
-                }
-            }
-            if (first_failure) std::rethrow_exception(first_failure);
-        });
+        dispatch_prepared(prepared);
         return true;
     }
 
     void retire() {
-        std::vector<std::shared_ptr<Registration>> retire_revokers;
-        std::vector<std::shared_ptr<Registration>> detached_observers;
+        RegistrationMap retire_revokers;
+        RegistrationMap detached_observers;
         std::vector<std::shared_ptr<Registration>> detached_links;
         std::function<void()> notify_lifetime_parent;
         {
@@ -222,17 +238,15 @@ public:
              * wait registrations, not silently orphan them. Cancellation
              * and retirement share one revocation linearization boundary.
              */
-            append_registrations(revokers_, retire_revokers);
-            revokers_.clear();
+            retire_revokers.swap(revokers_);
             if (!cancelled_ || revocation_complete_) {
-                append_registrations(observers_, detached_observers);
-                observers_.clear();
+                detached_observers.swap(observers_);
             }
         }
 
         std::exception_ptr first_failure;
         deliver_all(retire_revokers, first_failure);
-        for (const auto& registration : detached_observers) registration->close();
+        for (const auto& entry : detached_observers) entry.second->close();
         for (const auto& registration : detached_links) registration->close();
         {
             std::lock_guard<std::mutex> guard(graph_mutex());
@@ -425,18 +439,11 @@ private:
             throw std::invalid_argument("reason must contain 1..256 nonblank characters");
     }
 
-    static void append_registrations(
-            const std::map<std::uint64_t, std::shared_ptr<Registration>>& source,
-            std::vector<std::shared_ptr<Registration>>& destination) {
-        destination.reserve(destination.size() + source.size());
-        for (const auto& entry : source) destination.push_back(entry.second);
-    }
-
-    static void deliver_all(const std::vector<std::shared_ptr<Registration>>& hooks,
+    static void deliver_all(const RegistrationMap& hooks,
                             std::exception_ptr& first_failure) {
-        for (const auto& hook : hooks) {
+        for (const auto& entry : hooks) {
             try {
-                hook->deliver();
+                entry.second->deliver();
             } catch (...) {
                 if (!first_failure) first_failure = std::current_exception();
             }
@@ -444,6 +451,10 @@ private:
     }
 
 #ifdef ORESLANG_TASK_CANCELLATION_TESTING
+    static int& fail_batch_after() {
+        static thread_local int remaining = -1;
+        return remaining;
+    }
     static bool& fail_next_dispatch_preparation() {
         static thread_local bool fail = false;
         return fail;
@@ -455,12 +466,6 @@ private:
         if (std::exchange(fail_next_dispatch_preparation(), false)) throw std::bad_alloc();
 #endif
         prepared.emplace_back(std::forward<Action>(action));
-    }
-
-    static void dispatch(std::function<void()> action) {
-        DispatchQueue prepared;
-        prepare_dispatch(prepared, std::move(action));
-        dispatch_prepared(prepared);
     }
 
     static void dispatch_prepared(DispatchQueue& prepared) {
@@ -495,8 +500,8 @@ private:
     // Registration ids are monotonic; ordered maps preserve deterministic
     // same-authority hook delivery and match Java's LinkedHashSet contract.
     std::uint64_t last_registration_id_ = 0;
-    std::map<std::uint64_t, std::shared_ptr<Registration>> revokers_;
-    std::map<std::uint64_t, std::shared_ptr<Registration>> observers_;
+    RegistrationMap revokers_;
+    RegistrationMap observers_;
     std::vector<std::shared_ptr<Registration>> upstream_links_;
     std::weak_ptr<TaskCancellation> owner_;
     std::weak_ptr<TaskCancellation> lifetime_parent_;
