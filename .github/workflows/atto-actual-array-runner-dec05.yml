@@ -1,0 +1,83 @@
+name: Atto actual compiler backed guest runners
+on:
+  push:
+    branches: ['ci/atto-actual-array-runner-dec05']
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact public compiled guest runner qualification
+        env:
+          EXPECTED_HEAD: 4331f7f20d334a14e7d963866623e586e1bab585
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object 'src/growing-array-guest-runner-v1.mjs')" = 5010b5e841b1c33ca70ed21a561c2bd28c65f55e
+          test "$(git hash-object 'tests/growing-array-guest-runner-v1.mjs')" = 577999077439756176cbff01ba86f52230297c4e
+          test "$(git hash-object 'verification/growing-array-guest-v1.atto')" = 5920a3c1a3822cb42422e77bc42318474df51a91
+          test "$(git hash-object 'verification/growing-array-dirty-trap-v1.wat')" = 0a47a6ba6bd15d6da5b36922c8abb1cb3fa0200d
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wabt
+          git init -q "$RUNNER_TEMP/compiler"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/compiler" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git fc3b8918ab8cd717196e5c1163e1d3d477c32344
+          git -C "$RUNNER_TEMP/compiler" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/compiler" rev-parse HEAD)" = fc3b8918ab8cd717196e5c1163e1d3d477c32344
+          git -C "$RUNNER_TEMP/compiler" log -1 --format='COMPILER_HEAD_TREE %H %T'
+          cargo build --locked --manifest-path "$RUNNER_TEMP/compiler/Cargo.toml" --bin attoc
+          attoc="$RUNNER_TEMP/compiler/target/debug/attoc"
+          "$attoc" --growing-array-host-backed-v1 verification/growing-array-guest-v1.atto -o "$RUNNER_TEMP/guest.wasm"
+          echo 'pub fnc main():int{return 7;}' > "$RUNNER_TEMP/legacy.atto"
+          "$attoc" "$RUNNER_TEMP/legacy.atto" > "$RUNNER_TEMP/legacy.wasm"
+          wat2wasm verification/growing-array-dirty-trap-v1.wat -o "$RUNNER_TEMP/trap.wasm"
+          node tests/growing-array-guest-runner-v1.mjs "$RUNNER_TEMP/guest.wasm" "$RUNNER_TEMP/legacy.wasm" "$RUNNER_TEMP/trap.wasm" | tee "$RUNNER_TEMP/result"
+          grep -Fx 'GUEST_RUNNER_PASS runs=1928 success=772 index_errors=772 budget_errors=384 trap_reuses=64' "$RUNNER_TEMP/result"
+
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact public compiled guest runner qualification
+        env:
+          EXPECTED_HEAD: fa1489945f0655a964d94becc94c56c2cc611b80
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object 'src/growing-array-guest-runner-v1.mjs')" = 5010b5e841b1c33ca70ed21a561c2bd28c65f55e
+          test "$(git hash-object 'tests/growing-array-guest-runner-v1.mjs')" = 577999077439756176cbff01ba86f52230297c4e
+          test "$(git hash-object 'verification/growing-array-guest-v1.atto')" = 5920a3c1a3822cb42422e77bc42318474df51a91
+          test "$(git hash-object 'verification/growing-array-dirty-trap-v1.wat')" = 0a47a6ba6bd15d6da5b36922c8abb1cb3fa0200d
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wabt
+          git init -q "$RUNNER_TEMP/compiler"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/compiler" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git fc3b8918ab8cd717196e5c1163e1d3d477c32344
+          git -C "$RUNNER_TEMP/compiler" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/compiler" rev-parse HEAD)" = fc3b8918ab8cd717196e5c1163e1d3d477c32344
+          git -C "$RUNNER_TEMP/compiler" log -1 --format='COMPILER_HEAD_TREE %H %T'
+          cargo build --locked --manifest-path "$RUNNER_TEMP/compiler/Cargo.toml" --bin attoc
+          attoc="$RUNNER_TEMP/compiler/target/debug/attoc"
+          "$attoc" --growing-array-host-backed-v1 verification/growing-array-guest-v1.atto -o "$RUNNER_TEMP/guest.wasm"
+          echo 'pub fnc main():int{return 7;}' > "$RUNNER_TEMP/legacy.atto"
+          "$attoc" "$RUNNER_TEMP/legacy.atto" > "$RUNNER_TEMP/legacy.wasm"
+          wat2wasm verification/growing-array-dirty-trap-v1.wat -o "$RUNNER_TEMP/trap.wasm"
+          node tests/growing-array-guest-runner-v1.mjs "$RUNNER_TEMP/guest.wasm" "$RUNNER_TEMP/legacy.wasm" "$RUNNER_TEMP/trap.wasm" | tee "$RUNNER_TEMP/result"
+          grep -Fx 'GUEST_RUNNER_PASS runs=1928 success=772 index_errors=772 budget_errors=384 trap_reuses=64' "$RUNNER_TEMP/result"
+
