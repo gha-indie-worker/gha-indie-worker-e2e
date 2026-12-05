@@ -1,0 +1,42 @@
+name: Atto actual LLVM and Cranelift physical layout parity
+on:
+  push:
+    branches: [ci/atto-physical-layout-pair-20261205]
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repo: atto-source.cranelift
+            head: f3518de62ec3cc09fd25c1f79e3691df4837b988
+            tree: 98dfc92592bd1ce6e559df19725a6ba673e2b980
+            path: src/frontend/physical_layout.rs
+          - repo: atto-source.llvm
+            head: a08f594ac2ffa03788713895f855705c7ac98e61
+            tree: 66f35f9796b80ceea2d9606aff856f33a3d281d5
+            path: frontend/src/physical_layout.rs
+    steps:
+      - name: Exact public source and actual host planner tests
+        shell: bash
+        env:
+          REPO: ${{ matrix.repo }}
+          HEAD_SHA: ${{ matrix.head }}
+          TREE_SHA: ${{ matrix.tree }}
+          MODULE: ${{ matrix.path }}
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 "https://github.com/atto-lang/$REPO.git" "$HEAD_SHA"
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git -C compiler rev-parse HEAD^{tree})" = "$TREE_SHA"
+          rustc -Vv
+          for opt in 0 3; do
+            rustc --edition=2021 --test -C opt-level="$opt" -C overflow-checks=yes "compiler/$MODULE" -o "$RUNNER_TEMP/layout"
+            "$RUNNER_TEMP/layout" --test-threads=1
+          done
