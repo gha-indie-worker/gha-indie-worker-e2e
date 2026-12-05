@@ -1,0 +1,36 @@
+name: Abstract cleanup receipt drain composition
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
+      - '.github/workflows/cleanup-receipt-drain-composition-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/cleanup-receipt-drain-composition-v1.smt2'
+      - '.github/workflows/cleanup-receipt-drain-composition-v1.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact abstract model
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/formal/cleanup-receipt-drain-composition-v1.smt2)" = "813981e269a03351ad90f0dda439e600ac24f922"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 verification/formal/cleanup-receipt-drain-composition-v1.smt2 > "$RUNNER_TEMP/receipt.log"
+          cat "$RUNNER_TEMP/receipt.log"
+          { for i in {1..10}; do echo unsat; done; for i in {1..3}; do echo sat; done; } | diff - "$RUNNER_TEMP/receipt.log"
+          echo ABSTRACT_RECEIPT_DRAIN_10_UNSAT_3_SAT
+          test -z "$(git status --porcelain --untracked-files=all)"
