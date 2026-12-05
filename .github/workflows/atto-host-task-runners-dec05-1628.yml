@@ -1,0 +1,79 @@
+name: Atto real compiled task backing runners
+on:
+  push:
+    branches: ['ci/atto-host-task-runners-dec05-1628']
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Exact public host and merged checked compiler
+        env:
+          EXPECTED_HEAD: 3aaf356e9ff1a8498398ee5017246e5f70baaf23
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/task-backing-runner-v1.mjs')" = 89d4b55ce85ea15de621c46b72f2d076f22157ba
+          test "$(git hash-object 'tests/task-backing-runner-v1.mjs')" = 5b3eecea71df230c44d94dd43ecc2df629071c99
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          git init -q "$RUNNER_TEMP/compiler"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/compiler" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git 517dcf0aca57e7b8d7c5358dfd327a050ba4ed4d
+          git -C "$RUNNER_TEMP/compiler" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/compiler" rev-parse HEAD)" = 517dcf0aca57e7b8d7c5358dfd327a050ba4ed4d
+          cargo build --locked --manifest-path "$RUNNER_TEMP/compiler/Cargo.toml" --bin attoc
+          d="$RUNNER_TEMP/guests"
+          mkdir "$d"
+          modules=()
+          for n in $(seq 0 15); do
+           printf 'pub susp fnc main(): int { val x = %s; await sleeper(%sms); val y = x + %s; await sleeper(1ms); return y + 2; }\n' "$((n+40))" "$n" "$((n*2))" > "$d/guest-$n.atto"
+           "$RUNNER_TEMP/compiler/target/debug/attoc" --host-backed-task-v1 "$d/guest-$n.atto" -o "$d/guest-$n.wasm"
+           modules+=("$d/guest-$n.wasm")
+          done
+          node tests/task-backing-runner-v1.mjs "${modules[@]}" | tee "$RUNNER_TEMP/out"
+          grep -Fx 'HOST_TASK_BACKING_PASS modules=16 histories=256 cancelled=128 completed=128' "$RUNNER_TEMP/out"
+
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Exact public host and merged checked compiler
+        env:
+          EXPECTED_HEAD: 106f56ea2795159c31921f055a13e2a91bebf9be
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/task-backing-runner-v1.mjs')" = 89d4b55ce85ea15de621c46b72f2d076f22157ba
+          test "$(git hash-object 'tests/task-backing-runner-v1.mjs')" = 5b3eecea71df230c44d94dd43ecc2df629071c99
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          git init -q "$RUNNER_TEMP/compiler"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/compiler" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git 517dcf0aca57e7b8d7c5358dfd327a050ba4ed4d
+          git -C "$RUNNER_TEMP/compiler" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/compiler" rev-parse HEAD)" = 517dcf0aca57e7b8d7c5358dfd327a050ba4ed4d
+          cargo build --locked --manifest-path "$RUNNER_TEMP/compiler/Cargo.toml" --bin attoc
+          d="$RUNNER_TEMP/guests"
+          mkdir "$d"
+          modules=()
+          for n in $(seq 0 15); do
+           printf 'pub susp fnc main(): int { val x = %s; await sleeper(%sms); val y = x + %s; await sleeper(1ms); return y + 2; }\n' "$((n+40))" "$n" "$((n*2))" > "$d/guest-$n.atto"
+           "$RUNNER_TEMP/compiler/target/debug/attoc" --host-backed-task-v1 "$d/guest-$n.atto" -o "$d/guest-$n.wasm"
+           modules+=("$d/guest-$n.wasm")
+          done
+          node tests/task-backing-runner-v1.mjs "${modules[@]}" | tee "$RUNNER_TEMP/out"
+          grep -Fx 'HOST_TASK_BACKING_PASS modules=16 histories=256 cancelled=128 completed=128' "$RUNNER_TEMP/out"
+
