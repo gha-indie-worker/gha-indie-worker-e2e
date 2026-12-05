@@ -1,0 +1,57 @@
+name: Atto native Array bitvector proof
+on:
+  push:
+    branches: ['ci/atto-native-array-bv-dec05-1510']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public proof and emitter pins
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 7246867c6492f91977b82f99207270bfba0774cb
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 7246867c6492f91977b82f99207270bfba0774cb
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/NativeGrowingArrayBitvector.smt2)" = d4f5e3b5f9f17ffb1d1ab7d179474c4ecc125ef9
+          export GIT_TERMINAL_PROMPT=0
+          fetch_emitter(){
+            git init -q "$RUNNER_TEMP/$1"
+            git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/atto-source.$1.git" "$2"
+            test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$2"
+            git -C "$RUNNER_TEMP/$1" show "FETCH_HEAD:$3" > "$RUNNER_TEMP/$1-emitter"
+            test "$(git hash-object "$RUNNER_TEMP/$1-emitter")" = "$4"
+          }
+          fetch_emitter llvm 2f0adff39bec44331ca63e31d0af820c4630c61a src/sequence_index_guest.rs 5e7a9d66cbb9b16f196ba3cb72d52e819b7fdb66
+          fetch_emitter forge 3ee877272d4a4126382302861963a88bcaa6e0dd compiler/growing_array_native.hpp 8dabdb99573ee1abb287d3c775fcbc6d84dc8f55
+          fetch_emitter cranelift 9a0ec0fe47fa4f6af10035879341743dd176371d src/sequence_native.rs 950b6b862607cda2d88a3a901eb4e00224e27f16
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/NativeGrowingArrayBitvector.smt2','utf8');
+          function run(input){
+           const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+           assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');
+           const o=r.stdout.trim().split(/\r?\n/);assert.equal(o.length,17);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(12).fill('unsat'),...Array(5).fill('sat')]);
+          const mutants=[
+           ['(distinct root (_ bv0 64)) (= (bvand root','true (= (bvand root',1],
+           ['(bvsge index (_ bv0 64)) (bvslt index len)','true (bvslt index len)',2],
+           ['(bvsge index (_ bv0 64)) (bvslt index len)','(bvsge index (_ bv0 64)) true',3],
+           ['(bvule (bvshl end (_ bv3 64)) ((_ zero_extend 32) budget))','true',0],
+           ['(bvadd (bvshl (bvadd used j) (_ bv3 64)) off)','(bvadd (bvshl (bvadd base j) (_ bv3 64)) off)',7],
+           ['(bvadd (bvshl (bvadd nb len) (_ bv3 64)) off)','(bvadd (bvadd (bvshl (bvadd nb len) (_ bv3 64)) off) (_ bv8 64))',4],
+           ['(bvule root (bvsub (_ bv18446744073709551615 64) (_ bv247 64)))','true',11]
+          ];
+          for(const [from,to,i] of mutants){assert(s.includes(from));assert.equal(run(s.replace(from,to))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('NATIVE_ARRAY_BV_PASS unsat=12 sat=5 mutations=7');
+          JS
