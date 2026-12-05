@@ -14,8 +14,8 @@ jobs:
           persist-credentials: false
       - name: Fetch exact public source head and verify tree
         env:
-          SOURCE_HEAD: '5c099bca46928159747393fb0e2df2891fc5a05d'
-          SOURCE_TREE: 'f1aee806899c560739379b4ddbc2c1e45ae2d5d8'
+          SOURCE_HEAD: '3f4c6180a8b7d6bef9445724056d8862caa1a698'
+          SOURCE_TREE: '44307623424ff60ae8e203789bb354da49dc2426'
         run: |
           set -euo pipefail
           git init source
@@ -32,8 +32,8 @@ jobs:
       - name: Execute focused ownership and closure suite on exact source snapshot
         working-directory: source
         env:
-          SOURCE_HEAD: '5c099bca46928159747393fb0e2df2891fc5a05d'
-          SOURCE_TREE: 'f1aee806899c560739379b4ddbc2c1e45ae2d5d8'
+          SOURCE_HEAD: '3f4c6180a8b7d6bef9445724056d8862caa1a698'
+          SOURCE_TREE: '44307623424ff60ae8e203789bb354da49dc2426'
         run: |
           set -euo pipefail
           mvn -B -ntp -Dtest=OwnershipAndClosureTest test
