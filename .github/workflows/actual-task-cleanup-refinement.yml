@@ -29,11 +29,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$HEAD"
           test "$(git hash-object verification/task-cleanup-refinement-v1/trace.rs)" = "a938a3b0830bb51a11acf1a72c9cc987a910c5c3"
           test "$(git hash-object verification/task-cleanup-refinement-v1/trace.mjs)" = "e4386df7a5c1b24e26191ff8f71c4140f1a67106"
-          test "$(git hash-object verification/task-cleanup-refinement-v1/README.md)" = "c95426f92c58798c6776c0ff5193a2d966b6cba5"
+          test "$(git hash-object verification/task-cleanup-refinement-v1/README.md)" = "9d2589a3b2f812563b82e5fb46fc0ed3965ab82c"
           test "$(git hash-object inputs/rs/src/actor_task_lifecycle.rs)" = "043db5097e1f85d4bf7f176c517a487b1017789c"
           test "$(git hash-object inputs/wasm/src/actor-task-lifecycle.mjs)" = "59f6590decc9dfa86070d3720af43eedd714b543"
           test "$(git hash-object inputs/wasm/src/cleanup-capture-map.mjs)" = "62c9da9adaa8f56ab7987b39125443bbb2ce25f9"
           cd "$GITHUB_WORKSPACE"
+          test "$(git hash-object verification/task-cleanup-refinement-v1/mutations.mjs)" = "b05bc2a21be46779d67539c9cfd75f52dd27be2a"
           node --version
           rustc --version
           node verification/task-cleanup-refinement-v1/trace.mjs generate > "$RUNNER_TEMP/cases"
@@ -47,5 +48,6 @@ jobs:
           cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/rust"
           wc -l "$RUNNER_TEMP/cases" "$RUNNER_TEMP/expected" "$RUNNER_TEMP/wasm" "$RUNNER_TEMP/rust"
           sha256sum "$RUNNER_TEMP/expected" "$RUNNER_TEMP/wasm" "$RUNNER_TEMP/rust"
+          node verification/task-cleanup-refinement-v1/mutations.mjs
           test -z "$(git status --porcelain --untracked-files=all)"
           echo "ACTUAL_RUST_WASM_CLEANUP_TRACE_PASS $PROFILE"

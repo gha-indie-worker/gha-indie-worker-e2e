@@ -13,3 +13,7 @@ cmp expected.txt rust.txt
 ```
 
 Repeat rustc with -O. The corpus exhausts all four-operation words over 17 operations for two initially completed guest turns with two and one registered captures; adds each cancellation/STOP cut before, within and after 1..64 ordinal drains, quarantine scenarios and explicit mixed controls. Compare normalized success/denial, ordinal, task stage, cancellation, outstanding slots and quiescence. Error taxonomy is deliberately not normalized beyond accept/deny. The ledger methods assume trusted physical scheduler receipts; this is sequential host refinement only, not allocator instrumentation, concurrent scheduling, actual guest execution, authentication or a whole-compiler test. Other backends remain unqualified.
+
+## Mutation controls
+
+Run `node verification/task-cleanup-refinement-v1/mutations.mjs` with the same pinned source inputs. Four isolated fault classes per implementation must compile/run to completion and disagree with the independent oracle. A compilation error, crash, timeout, truncated output or baseline mismatch fails the gate. Only temporary copies are modified; no production source changes. These are bounded semantic test controls, not a comprehensive mutation score.
