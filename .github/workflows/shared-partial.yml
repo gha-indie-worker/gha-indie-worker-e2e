@@ -1,0 +1,29 @@
+name: Atto shared checked-new source fixtures
+on:
+  push:
+    branches: [ci/atto-shared-partial-1342-20261205]
+permissions:
+  contents: read
+jobs:
+  guests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Exact public compiler and conformance trees
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git dd3ae9efc025c9766da2728ae3a8f797ff6f0f8a
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = dd3ae9efc025c9766da2728ae3a8f797ff6f0f8a
+          test "$(git -C compiler rev-parse HEAD^{tree})" = 1b23529519148ff428bf325ea45798d6d2f02050
+          git init conf
+          git -C conf fetch --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 37afeb054ae978e3a2853ef658ad499193f17695
+          git -C conf checkout --detach FETCH_HEAD
+          test "$(git -C conf rev-parse HEAD)" = 37afeb054ae978e3a2853ef658ad499193f17695
+          test "$(git -C conf rev-parse HEAD^{tree})" = 4de46bb782a226fb9a1c5805b0f1c6b35e8ea5b9
+      - name: Actual compiler and independent guest checker
+        run: |
+          set -euo pipefail
+          (cd compiler && cargo build --locked --bin attoc)
+          node conf/fixtures/checked-new-partial-v1/run.mjs compiler/target/debug/attoc
