@@ -1,0 +1,48 @@
+name: Atto reconciled escape and physical-layout qualification
+on:
+  push:
+    branches: [ci/atto-escape-reconciled-rs-llvm-20261205]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Exact integrated source
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git f0eecdf1cdbee9d85245314f3e084f2afa42741d
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = f0eecdf1cdbee9d85245314f3e084f2afa42741d
+          test "$(git -C compiler rev-parse HEAD^{tree})" = 3a085a33514fcd5ade4c0f5069da7c196035071b
+          rustc -Vv
+      - name: Actual compiler regression and guest receipt
+        working-directory: compiler
+        run: |
+          set -euo pipefail
+          cargo test --locked --test escape_new_site_seed --test allocation_census
+          cargo build --locked --bin attoc
+          node tests/escape-new-seed-guest.mjs target/debug/attoc
+          node tests/allocation-census-capacity.mjs target/debug/attoc
+      - name: Release evidence replay
+        working-directory: compiler
+        run: cargo test --locked --release --test escape_new_site_seed
+  llvm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Exact integrated source and actual planner tests
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.llvm.git ff9efffa566991e2a7a7bebf7c019043121dbd75
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = ff9efffa566991e2a7a7bebf7c019043121dbd75
+          test "$(git -C compiler rev-parse HEAD^{tree})" = c5efdcf13b614de60c092f4bec8d178f05b69766
+          rustc -Vv
+          for opt in 0 3; do
+            rustc --edition=2021 --test -C opt-level="$opt" -C overflow-checks=yes compiler/frontend/src/physical_layout.rs -o "$RUNNER_TEMP/layout"
+            "$RUNNER_TEMP/layout" --test-threads=1
+          done
