@@ -23,17 +23,17 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git hash-object aot-host/run/src/durable_lock_queues.rs)" = d27d8e841024b1cc6abbf02ecd749ea6420d7818
-          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.wasm head=8c00ad34296f43436a1244e97f5027cc0408afab source_tree=e87911c553e4b6e0e54f9bca5a2ef1e94555a3cb blob=d27d8e841024b1cc6abbf02ecd749ea6420d7818'
+          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.wasm head=debd0238e65de79ba7910689870d775928daf236 source_tree=0587bd64b5badefa0e914197d9d95f9e3511e0f4 blob=d27d8e841024b1cc6abbf02ecd749ea6420d7818'
           git log -1 --format='CARRIER %H %T'
           rustc --version
           flags=()
-          if [ "$MODE" = release ]; then flags=(-O); fi
-          rustc --edition=2024 -D warnings -C overflow-checks=yes "${flags[@]}" --test aot-host/run/src/durable_lock_queues.rs -o "$RUNNER_TEMP/queue-tests"
+          if [ "$MODE" = release ]; then flags=(-C opt-level=3); fi
+          rustc --edition=2021 -D warnings -C overflow-checks=yes "${flags[@]}" --test aot-host/run/src/durable_lock_queues.rs -o "$RUNNER_TEMP/queue-tests"
           timeout 120s "$RUNNER_TEMP/queue-tests" --list | tee "$RUNNER_TEMP/list"
           grep -F 'tests::every_ticket_field_is_authenticated_without_ledger_mutation: test' "$RUNNER_TEMP/list"
           grep -F 'tests::concurrent_issuer_exhaustion_is_absorbing: test' "$RUNNER_TEMP/list"
           timeout 120s "$RUNNER_TEMP/queue-tests" --nocapture | tee "$RUNNER_TEMP/log"
-          grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/log"
+          grep -E '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/log"
           git diff --exit-code HEAD
   abstract:
     runs-on: ubuntu-24.04
@@ -68,3 +68,12 @@ jobs:
               if len(out)!=15 or out[i]!='sat': raise RuntimeError('mutation survived')
           print('ABSTRACT_TICKET_ONLY 11 UNSAT 4 SAT 11 MUTANTS')
           PY
+      - name: Explore exact public stored-hook lifecycle model
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object formal/cancellation-hook-lifecycle.py)" = 4d2b6a13f77a6283e54488671faac7955079b8ab
+          echo 'PUBLIC_MODEL_ONLY source=atto-lang/atto-platform-conformance head=29514c2f62aa57f58983dbbe23de74f1628470c1 blob=4d2b6a13f77a6283e54488671faac7955079b8ab'
+          timeout 60s python3 formal/cancellation-hook-lifecycle.py | tee "$RUNNER_TEMP/hooks.log"
+          grep -Fx 'HOOK_LIFECYCLE_ABSTRACT_PASS 5329 states 170528 attempts 22484 edges 4 mutants' "$RUNNER_TEMP/hooks.log"
+          git diff --exit-code HEAD
