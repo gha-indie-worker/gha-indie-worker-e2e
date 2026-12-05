@@ -1,0 +1,56 @@
+name: Atto compiled task wake ticket proof
+on:
+  push:
+    branches: ['ci/atto-host-task-ticket-dec05-1628']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public source and solver qualification
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 939ff461e4d322a4f596a900bcb7f9dfec536a6f
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 939ff461e4d322a4f596a900bcb7f9dfec536a6f
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/HostTaskBackingTicketV1.smt2)" = 05c37b1482cb3c7cff6110c7a87ec8ffc83b7187
+          export GIT_TERMINAL_PROMPT=0
+          fetch_source(){
+           git init -q "$RUNNER_TEMP/$1"
+           git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --depth=1 --no-tags "https://github.com/atto-lang/atto-source.$1.git" "$2"
+           test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$2"
+           git -C "$RUNNER_TEMP/$1" show "FETCH_HEAD:$3" > "$RUNNER_TEMP/$1-source"
+           test "$(git hash-object "$RUNNER_TEMP/$1-source")" = "$4"
+          }
+          fetch_source rs 517dcf0aca57e7b8d7c5358dfd327a050ba4ed4d src/wasm.rs 1e4a38f646de5030f5716fafb7e5d118c0d28952
+          fetch_source js 1cfc1aff2b74983e4d72b61780c24ffa56686128 src/task-backing-runner-v1.mjs 89d4b55ce85ea15de621c46b72f2d076f22157ba
+          fetch_source wasm e713a3d1130156b2993c6a829de1d9653856f0ee src/task-backing-runner-v1.mjs 89d4b55ce85ea15de621c46b72f2d076f22157ba
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/HostTaskBackingTicketV1.smt2','utf8');
+          function run(input){
+           const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+           assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');
+           const o=r.stdout.trim().split(/\r?\n/);assert.equal(o.length,19);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(13).fill('unsat'),...Array(6).fill('sat')]);
+          const mutants=[
+           ['(= offered token) (> offered 0)','(> offered 0)',1],
+           ['(= offered token) (> offered 0)','true',2],
+           ['(ite (or enter cleanup) 0 token)','(ite cleanup 0 token)',3],
+           ['(ite suspend next (ite','(ite suspend (- next 1) (ite',4],
+           ['(and (= op 5) (or (= phase 1) (= phase 3)))','(and (= op 5) (or (= phase 1) (= phase 2) (= phase 3)))',5],
+           ['(or open (and charge (not settle)))','(or open (and charge (not settle) (not stop)))',7],
+           ['(and enter (= turns 256))','(and enter (= turns 257))',11]
+          ];
+          for(const [a,b,i] of mutants){assert.equal(s.split(a).length,2);assert.equal(run(s.replace(a,b))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('HOST_TASK_TICKET_PROOF_PASS unsat=13 sat=6 mutations=7');
+          JS
