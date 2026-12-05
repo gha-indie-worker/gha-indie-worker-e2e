@@ -31,5 +31,9 @@ jobs:
           export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
           cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --test history -- --nocapture | tee "$RUNNER_TEMP/history"
           grep -F '3 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/history"
+          test "$(git hash-object verification/multi-pool-ledger-loom/tests/reclaim_history.rs)" = 53f3576e70a54fb7d0f738a894fa87b510ab48f0
+          cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --test reclaim_history -- --nocapture | tee "$RUNNER_TEMP/reclaim"
+          grep -F '3 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/reclaim"
+          echo ACTUAL_BOUNDED_LOOM_RECLAIM_PASS
           test -z "$(git status --porcelain --untracked-files=all)"
           echo ACTUAL_BOUNDED_LOOM_HISTORY_PASS
