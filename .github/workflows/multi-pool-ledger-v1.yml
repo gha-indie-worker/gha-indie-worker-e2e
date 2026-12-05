@@ -1,0 +1,71 @@
+name: Actual managed multi-pool ledger parity
+on:
+  pull_request:
+    paths: ['runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs','verification/MultiPoolReservationLedger/**','formal/MultiPoolFlatIndex.smt2','.github/workflows/multi-pool-ledger-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Checked managed builds and common oracle
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          d=verification/MultiPoolReservationLedger
+          test "$(git hash-object "$d/trace.mjs")" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node "$d/trace.mjs" generate > "$RUNNER_TEMP/cases"
+          node "$d/trace.mjs" oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          for profile in Debug Release; do
+            dotnet build "$d/MultiPoolReservationLedger.csproj" -c "$profile" --nologo
+            dotnet "$d/bin/$profile/net8.0/MultiPoolReservationLedger.dll" < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/$profile.trace"
+            cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/$profile.trace"
+          done
+          echo MULTIPOOL_NET_PASS histories=164100 transitions=664600 configurations=2
+      - name: Exhaustive two-slot parity and flattened index proof
+        run: |
+          set -euo pipefail
+          d=verification/MultiPoolReservationLedger
+          test "$(git hash-object "$d/LedgerTwoSlots.cs")" = 8abbdd2de487f10d42533d8f28db6cac096ad45b
+          test "$(git hash-object "$d/Program.cs")" = 42f31a6b0b2664b09bcd1edc52b436d3fbd5b023
+          test "$(git hash-object formal/MultiPoolFlatIndex.smt2)" = 9f941dedd8cd632cac5652694d059225553799df
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/MultiPoolFlatIndex.smt2 > "$RUNNER_TEMP/index.smt" 2> "$RUNNER_TEMP/index.err"
+          test ! -s "$RUNNER_TEMP/index.err"
+          printf '%s\n' unsat unsat unsat unsat sat sat | diff -u - "$RUNNER_TEMP/index.smt"
+          for profile in Debug Release; do
+            timeout 120s dotnet "$d/bin/$profile/net8.0/MultiPoolReservationLedger.dll" --two-slots > "$RUNNER_TEMP/$profile.two"
+            printf '%s\n' 'LEDGER_TWO_SLOTS_PASS histories=250000 second_accepted=86569 both=33594' | diff -u - "$RUNNER_TEMP/$profile.two"
+            cat "$RUNNER_TEMP/$profile.two"
+          done
+          echo MULTIPOOL_NET_TWO_SLOT_PASS histories=500000 configurations=2
+      - name: Allocation-free value receipt and NativeAOT qualification
+        run: |
+          set -euo pipefail
+          d=verification/MultiPoolReservationLedger
+          test "$(git hash-object runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs)" = 2bf695acd00b0e76e3b8f50d23d71efbc15fb246
+          test "$(git hash-object "$d/LedgerValueReceipts.cs")" = 1eeeb25d1c387b2851814d5a704868003e25b592
+          for profile in Debug Release; do
+            timeout 120s dotnet "$d/bin/$profile/net8.0/MultiPoolReservationLedger.dll" --value-receipts > "$RUNNER_TEMP/$profile.value"
+            printf '%s\n' 'NET_VALUE_RECEIPTS_PASS rounds=100000 allocated=0 races=64' | diff -u - "$RUNNER_TEMP/$profile.value"
+            cat "$RUNNER_TEMP/$profile.value"
+          done
+          dotnet publish "$d/MultiPoolReservationLedger.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          file "$RUNNER_TEMP/native/MultiPoolReservationLedger" | grep -F 'ELF 64-bit'
+          timeout 120s "$RUNNER_TEMP/native/MultiPoolReservationLedger" --value-receipts > "$RUNNER_TEMP/native.value"
+          printf '%s\n' 'NET_VALUE_RECEIPTS_PASS rounds=100000 allocated=0 races=64' | diff -u - "$RUNNER_TEMP/native.value"
+          cat "$RUNNER_TEMP/native.value"
+          timeout 180s "$RUNNER_TEMP/native/MultiPoolReservationLedger" < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/native.trace"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/native.trace"
+          echo NATIVEAOT_VALUE_RECEIPTS_PASS
