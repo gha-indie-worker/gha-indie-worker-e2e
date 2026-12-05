@@ -1,0 +1,144 @@
+name: Exact public multi-pool and native arithmetic replay
+on:
+  push:
+    branches: ['ci/multipool-and-arithmetic-replay-20261205']
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact public source and material qualification
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git 026064ac88e314852f1ac29d2d6eb3b435472db7
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 026064ac88e314852f1ac29d2d6eb3b435472db7
+          test "$(git hash-object .github/workflows/multi-pool-ledger-v1.yml)" = e317280abfd9ea24402e47816f706d94395a1cb9
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "026064ac88e314852f1ac29d2d6eb3b435472db7"
+          test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/actual"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          echo MULTIPOOL_JS_PASS histories=164100 transitions=664600
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact public source and material qualification
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git ddbfac3e937e54ec702e67783de6db3329c0068f
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = ddbfac3e937e54ec702e67783de6db3329c0068f
+          test "$(git hash-object .github/workflows/multi-pool-ledger-v1.yml)" = e317280abfd9ea24402e47816f706d94395a1cb9
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "ddbfac3e937e54ec702e67783de6db3329c0068f"
+          test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/actual"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          echo MULTIPOOL_JS_PASS histories=164100 transitions=664600
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Exact public source and material qualification
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git d65d929e393c896c14972b5e2b717ebfb79bce49
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = d65d929e393c896c14972b5e2b717ebfb79bce49
+          test "$(git hash-object .github/workflows/multi-pool-ledger-v1.yml)" = c73334c91ac76f1b13e8651f5818b0910affe71a
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "d65d929e393c896c14972b5e2b717ebfb79bce49"
+          d=verification/MultiPoolReservationLedger
+          test "$(git hash-object "$d/trace.mjs")" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node "$d/trace.mjs" generate > "$RUNNER_TEMP/cases"
+          node "$d/trace.mjs" oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          for profile in Debug Release; do
+            dotnet build "$d/MultiPoolReservationLedger.csproj" -c "$profile" --nologo
+            dotnet "$d/bin/$profile/net8.0/MultiPoolReservationLedger.dll" < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/$profile.trace"
+            cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/$profile.trace"
+          done
+          echo MULTIPOOL_NET_PASS histories=164100 transitions=664600 configurations=2
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact public source and material qualification
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git 127888fc9bae9c3b94519aa8ecae3b92cc91cc24
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 127888fc9bae9c3b94519aa8ecae3b92cc91cc24
+          test "$(git hash-object .github/workflows/guarded-i32-native.yml)" = cfa013c592b2171441717ff59e1b2e8de2ad3b43
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "127888fc9bae9c3b94519aa8ecae3b92cc91cc24"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          ulimit -c 0
+          cargo build --locked --bin orescranelift
+          node tests/checked_i32_guarded_native.mjs target/debug/orescranelift
+          cargo test --locked --test checked_i64_shared_corpus --test checked_u64_aot
+          cargo fmt --all -- --check
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact public source and material qualification
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 5f1dde1cd692c09b23024b612ce1404db2a3efea
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 5f1dde1cd692c09b23024b612ce1404db2a3efea
+          test "$(git hash-object .github/workflows/native-checked-distributivity.yml)" = bc41d4d959551cb4263822b1d14fed2cb1f6fc66
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "5f1dde1cd692c09b23024b612ce1404db2a3efea"
+          if ! command -v llvm-config; then sudo apt-get update && sudo apt-get install -y llvm-dev clang binutils; fi
+          cmake -S . -B "$RUNNER_TEMP/build" -DBUILD_TESTING=OFF -DLLVM_DIR="$(llvm-config --cmakedir)" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/build" --target oreslang-llvmc --parallel 2
+          python3 -I tests/native_checked_distributivity.py --compiler "$RUNNER_TEMP/build/oreslang-llvmc"
+          test "$(git hash-object tests/native_checked_add_sub.py)" = 5a514db241187c5f45d2dd97f7be31717ab29e80
+          python3 -I tests/native_checked_add_sub.py --reference
+          python3 -I tests/native_checked_add_sub.py --compiler "$RUNNER_TEMP/build/oreslang-llvmc" | tee "$RUNNER_TEMP/add-sub.log"
+          grep -Fx 'ATTO_NATIVE_CHECKED_ADD_SUB_CANCELLATION_PASS executions=648' "$RUNNER_TEMP/add-sub.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
