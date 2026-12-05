@@ -1,0 +1,72 @@
+name: Atto managed native Array backing
+on:
+  push:
+    branches: ['ci/atto-managed-array-backing-dec05']
+permissions:
+  contents: read
+jobs:
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public managed backing qualification
+        env:
+          EXPECTED_HEAD: 323e19c2fd0809639c3ecdde71d5c7025d48a216
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')" = 316cf61e29f7dc42355d9d99633d376d560cac5c
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')" = 5dc8f513ec1bfff83cafecd74d692140fc8ac628
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/GrowingArrayBackingV1.java')" = 8bec25da51bbfdb70aa1d99b90e3974eff7e6b12
+          test "$(git hash-object 'verification/growing-array-backing/GrowingArrayBackingCheck.java')" = cbb46b50d74b4cc3a1be3e0f6dbe4a6e39eae18b
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          j=/usr/lib/jvm/java-21-openjdk-amd64/bin
+          "$j/javac" --enable-preview --release 21 -Xlint:all,-preview -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java src/main/java/dev/atto/runtime/memory/GrowingArrayBackingV1.java verification/growing-array-backing/GrowingArrayBackingCheck.java
+          for mode in tiered interpreted; do
+           flags=()
+           if [ "$mode" = interpreted ]; then flags=(-Xint); fi
+           "$j/java" --enable-preview "${flags[@]}" -cp "$RUNNER_TEMP/classes" dev.atto.runtime.memory.GrowingArrayBackingCheck | tee "$RUNNER_TEMP/$mode.out"
+           grep -Fx 'MANAGED_ARRAY_BACKING_PASS cases=482 adds=2752 denials=482 foreign=964' "$RUNNER_TEMP/$mode.out"
+          done
+
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public managed backing qualification
+        env:
+          EXPECTED_HEAD: 7811bfcacb44516af95286707e7d7a1447770957
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = 2bf695acd00b0e76e3b8f50d23d71efbc15fb246
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = f621f17901f8f2e268ccf3ae7cd8091b8163b656
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/GrowingArrayBackingV1.cs')" = 5489148dd71225b3c432da365b148eddcbac23f6
+          test "$(git hash-object 'verification/GrowingArrayBacking/Program.cs')" = 3260957aab4f2b854b316a0d905724a2a442d475
+          test "$(git hash-object 'verification/GrowingArrayBacking/GrowingArrayBacking.csproj')" = 96043d1f21d2d1295eb7070679e26900a7854235
+          d=verification/GrowingArrayBacking
+          for mode in Debug Release; do
+           dotnet build "$d/GrowingArrayBacking.csproj" -c "$mode" --nologo
+           dotnet "$d/bin/$mode/net8.0/GrowingArrayBacking.dll" | tee "$RUNNER_TEMP/$mode.out"
+           grep -Fx 'MANAGED_ARRAY_BACKING_PASS cases=482 adds=2752 denials=482 foreign=964' "$RUNNER_TEMP/$mode.out"
+          done
+          dotnet publish "$d/GrowingArrayBacking.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          file "$RUNNER_TEMP/native/GrowingArrayBacking" | grep -F 'ELF 64-bit'
+          "$RUNNER_TEMP/native/GrowingArrayBacking" | tee "$RUNNER_TEMP/native.out"
+          grep -Fx 'MANAGED_ARRAY_BACKING_PASS cases=482 adds=2752 denials=482 foreign=964' "$RUNNER_TEMP/native.out"
+
