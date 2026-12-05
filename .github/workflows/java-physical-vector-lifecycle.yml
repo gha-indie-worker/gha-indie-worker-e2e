@@ -1,0 +1,46 @@
+name: java managed physical vector lifecycle
+on:
+  pull_request:
+    paths: ['src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java', 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java', 'src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java', 'verification/PhysicalLifecycleVectorCheck.java', 'formal/actor-physical-lifecycle-vector-v2.mjs', '.github/workflows/java-physical-vector-lifecycle.yml']
+  push:
+    branches: [main]
+    paths: ['src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java', 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java', 'src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java', 'verification/PhysicalLifecycleVectorCheck.java', 'formal/actor-physical-lifecycle-vector-v2.mjs', '.github/workflows/java-physical-vector-lifecycle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact local components and vector trace verification
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(git hash-object 'formal/actor-physical-lifecycle-vector-v2.mjs')" = '937bc7c52fadbb341f90cd13173b7d45d8f072e1'
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')" = "$(git rev-parse 'HEAD:src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')"
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')" = "$(git rev-parse 'HEAD:src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')"
+          test "$(git hash-object 'src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java')" = "$(git rev-parse 'HEAD:src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java')"
+          test "$(git hash-object 'verification/PhysicalLifecycleVectorCheck.java')" = "$(git rev-parse 'HEAD:verification/PhysicalLifecycleVectorCheck.java')"
+          test "$(git hash-object 'formal/actor-physical-lifecycle-vector-v2.mjs')" = "$(git rev-parse 'HEAD:formal/actor-physical-lifecycle-vector-v2.mjs')"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          j=/usr/lib/jvm/java-21-openjdk-amd64/bin
+          "$j/javac" --enable-preview --release 21 -Xlint:all,-preview -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java verification/PhysicalLifecycleVectorCheck.java
+          for profile in tiered interpreted; do
+            flags=(); if test "$profile" = interpreted; then flags=(-Xint); fi
+            for mode in running queued handoff exception; do
+              for round in {1..8}; do
+                timeout 15 "$j/java" --enable-preview "${flags[@]}" -cp "$RUNNER_TEMP/classes" dev.oreslang.runtime.PhysicalLifecycleVectorCheck "$mode" > "$RUNNER_TEMP/trace"
+                node formal/actor-physical-lifecycle-vector-v2.mjs < "$RUNNER_TEMP/trace" >/dev/null
+              done
+              echo "MANAGED_VECTOR_PASS $profile $mode rounds=8"
+            done
+          done
+          echo 'JAVA_VECTOR_PASS traces=64'
+          git diff --exit-code HEAD --
