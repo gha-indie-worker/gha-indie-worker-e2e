@@ -1,0 +1,32 @@
+name: Atto direct return escape receipt
+on:
+  push:
+    branches: [ci/atto-escape-direct-return-1453-20261205]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Verify exact public source
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git 75fd2e4f54f6943266d270373e153d49549b6f7d
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = 75fd2e4f54f6943266d270373e153d49549b6f7d
+          test "$(git -C compiler rev-parse HEAD^{tree})" = 2a6801498945690def2bdec1d2df81c434f2a9e9
+          rustc -Vv
+          cargo -V
+      - name: Debug receipt, actual guest and existing allocation regressions
+        working-directory: compiler
+        run: |
+          set -euo pipefail
+          cargo test --locked --test escape_new_site_seed --test allocation_census
+          cargo build --locked --bin attoc
+          node tests/escape-new-seed-guest.mjs target/debug/attoc
+          node tests/allocation-census-capacity.mjs target/debug/attoc
+      - name: Release evidence replay
+        working-directory: compiler
+        run: cargo test --locked --release --test escape_new_site_seed
