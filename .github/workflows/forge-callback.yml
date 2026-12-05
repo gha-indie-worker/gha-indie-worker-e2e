@@ -27,7 +27,7 @@ jobs:
           test "$(git -C source hash-object formal/cooperation-callback-commit-v1/model.smt2)" = '4c069d6ab677c17187144d1d6f771b8a5c34f5fe'
           test "$(git -C source hash-object verification/cooperation_callback_commit_test.cpp)" = 'af0357d6308d555225d86870bd38edf462d09048'
           test "$(git -C source hash-object runtime/BatchedCooperation.hpp)" = '7cc154b140c82645aa468e5fdb856af6d3f2d4b9'
-          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git -C source log -1 --format='FORGE_SOURCE_HEAD_TREE %H %T'
       - name: Compile and execute 139,582 real Forge host phase cases
         working-directory: source
         env:
