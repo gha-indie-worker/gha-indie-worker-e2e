@@ -31,6 +31,9 @@ jobs:
           cache: maven
       - name: Execute focused ownership and closure suite on exact source snapshot
         working-directory: source
+        env:
+          SOURCE_HEAD: '5c099bca46928159747393fb0e2df2891fc5a05d'
+          SOURCE_TREE: 'f1aee806899c560739379b4ddbc2c1e45ae2d5d8'
         run: |
           set -euo pipefail
           mvn -B -ntp -Dtest=OwnershipAndClosureTest test
