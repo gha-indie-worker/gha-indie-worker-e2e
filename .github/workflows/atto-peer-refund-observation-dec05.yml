@@ -1,0 +1,158 @@
+name: Exact five backend peer-only refund observations
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-peer-refund-observation-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.llvm.git 79ec9830a8709cdafbd382238017bd3420786c9e
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 79ec9830a8709cdafbd382238017bd3420786c9e
+          test "$(git -C source write-tree)" = 3109ff19e090cef4b9c80c95cf08933dfea1f719
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Replay material candidate commands
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "79ec9830a8709cdafbd382238017bd3420786c9e"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for profile in gcc clang sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; clang) cxx=clang++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 "${flags[@]}" -pthread -Wall -Wextra -Wpedantic -Werror -Isrc/main/cpp -Isrc/main/cpp/oreslang/runtime verification/continuation_pool_phase_race.cpp -o "$RUNNER_TEMP/race"
+            timeout 120 "$RUNNER_TEMP/race" | tee "$RUNNER_TEMP/$profile"
+            grep -Fx 'NATIVE_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512 peer_only_observations=256' "$RUNNER_TEMP/$profile"
+          done
+          git diff --exit-code HEAD --
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.forge.git 79a23d9ffb3726f2d57585bdd2ba4ca41d46e319
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 79a23d9ffb3726f2d57585bdd2ba4ca41d46e319
+          test "$(git -C source write-tree)" = 6c09e48db1a65f6e58ace8d5956c40289166278d
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Replay material candidate commands
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "79a23d9ffb3726f2d57585bdd2ba4ca41d46e319"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for profile in gcc clang sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; clang) cxx=clang++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 "${flags[@]}" -pthread -Wall -Wextra -Wpedantic -Werror -Ishared -Iruntime verification/continuation_pool_phase_race.cpp -o "$RUNNER_TEMP/race"
+            timeout 120 "$RUNNER_TEMP/race" | tee "$RUNNER_TEMP/$profile"
+            grep -Fx 'NATIVE_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512 peer_only_observations=256' "$RUNNER_TEMP/$profile"
+          done
+          git diff --exit-code HEAD --
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.net.git 5573b1da870acef2f3815592cef45a7bd26f0b93
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 5573b1da870acef2f3815592cef45a7bd26f0b93
+          test "$(git -C source write-tree)" = 86544800885c4f5480e6d854281d18c73127f525
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Replay material candidate commands
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "5573b1da870acef2f3815592cef45a7bd26f0b93"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          dotnet run --project verification/ContinuationPoolPhaseRace/ContinuationPoolPhaseRace.csproj -c Release | tee "$RUNNER_TEMP/receipt"
+          grep -Fx 'MANAGED_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512 peer_only_observations=256' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.cranelift.git 413b9b418077f87774176de80c41de2ae7e4ef69
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 413b9b418077f87774176de80c41de2ae7e4ef69
+          test "$(git -C source write-tree)" = 45b4594a5585ca3e76112fff21c88bc5c47dcbb5
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Replay material candidate commands
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "413b9b418077f87774176de80c41de2ae7e4ef69"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_pool_phase_race.rs -o "$RUNNER_TEMP/race"
+            timeout 120 "$RUNNER_TEMP/race" | tee "$RUNNER_TEMP/opt-$opt"
+            grep -Fx 'RUST_HOST_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512 peer_only_observations=256' "$RUNNER_TEMP/opt-$opt"
+          done
+          git diff --exit-code HEAD --
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git 622fa83f581037959f544f1f63e3daa589e2d850
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 622fa83f581037959f544f1f63e3daa589e2d850
+          test "$(git -C source write-tree)" = 7d1156b66693a08e969445fa1646d13b09e2d7a7
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Replay material candidate commands
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "622fa83f581037959f544f1f63e3daa589e2d850"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          timeout 60 node tests/continuation-pool-phase-race.mjs | tee "$RUNNER_TEMP/receipt"
+          grep -Fx 'JS_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512 callback_failures=128 peer_only_observations=256' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify actual public merged inventory proof tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git a8ac958eb04d6709bc51df01c19d784923780803
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = a8ac958eb04d6709bc51df01c19d784923780803
+          test "$(git -C source write-tree)" = 3ad6a2e600dbbe407ed603a3c701ac9a838c7201
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Verify exact proof transcript
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ContinuationInventoryPrefixConservation.smt2)" = 9192065b2162f660efa86cabcbac6384890949e6
+          z3 -smt2 formal/ContinuationInventoryPrefixConservation.smt2 | tee "$RUNNER_TEMP/proof"
+          { for i in {1..12}; do echo unsat; done; for i in {1..5}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/proof"
+          git diff --exit-code HEAD --
