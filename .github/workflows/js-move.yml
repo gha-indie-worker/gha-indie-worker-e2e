@@ -1,0 +1,22 @@
+name: Atto JS owned move denial
+on:
+  push:
+    branches: [ci/atto-js-move-765-20261205]
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Exact public source and actual JS compiler tests
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.js.git 05188e46a598707b79309fb26fb5f7638cbdd234
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = 05188e46a598707b79309fb26fb5f7638cbdd234
+          test "$(git -C compiler rev-parse HEAD^{tree})" = 4a98c73854772c655fbe5d2455edba16ec40cb85
+          cd compiler
+          node --version
+          node --test tests/ownership-bang-admission.test.mjs
