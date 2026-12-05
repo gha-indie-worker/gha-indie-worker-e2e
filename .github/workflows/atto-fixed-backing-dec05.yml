@@ -1,0 +1,55 @@
+name: Atto JS and Wasm fixed backing qualification
+on:
+  push:
+    branches: ['ci/atto-fixed-backing-dec05']
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch immutable public source and run backing gate
+        env:
+          EXPECTED_HEAD: 29f017519025cc8d9804a2d96b51cc4ad3476bdd
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object 'src/multi-pool-scoped-backing-v1.mjs')" = 2567fecb816b109478d592fd42766fd67f017cb4
+          test "$(git hash-object 'tests/multi-pool-scoped-backing-v1.mjs')" = 7be5bfce971f1d5bb6cd1e23d477504f9c41162e
+          node tests/multi-pool-scoped-backing-v1.mjs > "$RUNNER_TEMP/bank.out"
+          printf '%s\n' 'SCOPED_BANK_PASS mode=array-buffer cases=448 admitted=279 denied=169 reuse=279 plateau=10000' 'SCOPED_BANK_PASS mode=linear-memory cases=448 admitted=279 denied=169 reuse=279 plateau=10000' | diff -u - "$RUNNER_TEMP/bank.out"
+          cat "$RUNNER_TEMP/bank.out"
+
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch immutable public source and run backing gate
+        env:
+          EXPECTED_HEAD: 221a3475d64626a113f35b6a61c22ed02d4e7e7c
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object 'src/multi-pool-scoped-backing-v1.mjs')" = 2567fecb816b109478d592fd42766fd67f017cb4
+          test "$(git hash-object 'tests/multi-pool-scoped-backing-v1.mjs')" = 7be5bfce971f1d5bb6cd1e23d477504f9c41162e
+          node tests/multi-pool-scoped-backing-v1.mjs > "$RUNNER_TEMP/bank.out"
+          printf '%s\n' 'SCOPED_BANK_PASS mode=array-buffer cases=448 admitted=279 denied=169 reuse=279 plateau=10000' 'SCOPED_BANK_PASS mode=linear-memory cases=448 admitted=279 denied=169 reuse=279 plateau=10000' | diff -u - "$RUNNER_TEMP/bank.out"
+          cat "$RUNNER_TEMP/bank.out"
+
