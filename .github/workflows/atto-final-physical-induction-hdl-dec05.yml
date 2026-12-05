@@ -1,0 +1,101 @@
+name: Atto refreshed induction and merged HDL qualification
+on:
+  push:
+    branches: ['ci/atto-final-physical-induction-hdl-dec05']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public source qualification
+        env:
+          EXPECTED_HEAD: 74ca0c3b8c17991e035e3bd3231631deca256c63
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/MultiPoolPhysicalPhaseInduction.smt2)" = ac70bef158a6195ccfaeadf121a362b1878eaaed
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/MultiPoolPhysicalPhaseInduction.smt2','utf8');
+          function run(input) {
+            const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+            assert.equal(r.status,0);assert.equal(r.stderr,'');
+            const outcomes=r.stdout.trim().split(/\r?\n/);
+            assert.equal(outcomes.length,19);
+            assert(outcomes.every(x=>x==='sat'||x==='unsat'));
+            return outcomes;
+          }
+          assert.deepEqual(run(s),[...Array(13).fill('unsat'),...Array(6).fill('sat')]);
+          const mutants=[
+            ['(and active (= h gen))','(and active true)',3],
+            ['(< gen M) (or select0 select1)','true (or select0 select1)',1],
+            ['authentic (complete p0) (complete p1)','authentic true (complete p1)',4],
+            ['(= op 4) (= p 3)','(= op 4) (= p 2)',12],
+            ['(= op 0) (not closed) (not active)','(= op 0) true (not active)',8],
+            ['(ite refund 0 n1)','(ite refund 1 n1)',9]
+          ];
+          for(const [old,replacement,index] of mutants){
+            assert(s.includes(old));const result=run(s.replace(old,replacement));assert.equal(result[index],'sat');
+            console.log('MUTANT_DETECTED obligation='+String(index+1));
+          }
+          console.log('PHYSICAL_VECTOR_INDUCTION_PASS unsat=13 sat=6 mutations=6');
+          JS
+
+  hdl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public source qualification
+        env:
+          EXPECTED_HEAD: f1b05e1d018483a82b17cfa88eced864f61c5b3d
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.hdl.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends iverilog yosys z3
+          test "$(git hash-object formal/MultiPoolLedgerWord.smt2)" = d292571f2482dcb2be831e5d8f46a3f9e27fceed
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {execFileSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/MultiPoolLedgerWord.smt2','utf8');
+          const solve=x=>execFileSync('z3',['-in'],{input:x,encoding:'utf8',timeout:60000}).trim().split(/\r?\n/);
+          assert.deepEqual(solve(s),[...Array(10).fill('unsat'),...Array(5).fill('sat')]);
+          for(const [old,replacement,q] of [['(bvule a1 (bvsub cap1 u1))','true',1],['(distinct g max) (bvule a0','true (bvule a0',4],['(= h g)','true',5],['reserve selected (not active)','reserve (not active)',8],['(not reserve) active (= h g)','(not reserve) (= h g)',9]]){
+            assert(s.includes(old));const r=solve(s.replace(old,replacement));assert.equal(r.length,15);assert.equal(r[q-1],'sat');console.log('DETECTED',q);
+          }
+          console.log('HDL_WORD_PROOF_PASS unsat=10 sat=5 mutations=5');
+          JS
+          node tests/formal/multi-pool-ledger-vectors.mjs check
+          node tests/formal/multi-pool-ledger-vectors.mjs vectors > "$RUNNER_TEMP/vectors"
+          iverilog -g2012 -s multi_pool_ledger_tb -o "$RUNNER_TEMP/rtl" rtl/atto_multi_pool_ledger.sv tests/formal/multi-pool-ledger-tb.sv
+          vvp "$RUNNER_TEMP/rtl" +vectors="$RUNNER_TEMP/vectors" | tee "$RUNNER_TEMP/pass"
+          grep -Fx 'HDL_LEDGER_PASS rows=62780' "$RUNNER_TEMP/pass"
+          for m in 1 2 3; do
+            iverilog -g2012 -s multi_pool_ledger_tb -Pmulti_pool_ledger_tb.MUTANT="$m" -o "$RUNNER_TEMP/mutant" rtl/atto_multi_pool_ledger.sv tests/formal/multi-pool-ledger-tb.sv
+            if vvp "$RUNNER_TEMP/mutant" +vectors="$RUNNER_TEMP/vectors" > "$RUNNER_TEMP/mutant.log" 2>&1; then exit 1; fi
+            grep -F LEDGER_MISMATCH "$RUNNER_TEMP/mutant.log"
+          done
+          yosys -Q -p 'read_verilog -sv rtl/atto_multi_pool_ledger.sv; hierarchy -check -top atto_multi_pool_ledger; synth -top atto_multi_pool_ledger; check -assert; stat'
+
