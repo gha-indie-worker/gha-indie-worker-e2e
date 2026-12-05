@@ -1,0 +1,23 @@
+name: Atto simultaneous escape edits
+on:
+  push:
+    branches: [ci/atto-escape-multi-edit-530-20261205]
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact public spec and replay
+        run: |
+          set -euo pipefail
+          git init spec
+          git -C spec fetch --depth=1 https://github.com/atto-lang/atto-spec.git db33dc6d8cb82aec684b9c01038c4575aa7dcd13
+          git -C spec checkout --detach FETCH_HEAD
+          test "$(git -C spec rev-parse HEAD)" = db33dc6d8cb82aec684b9c01038c4575aa7dcd13
+          test "$(git -C spec rev-parse HEAD^{tree})" = e7c697484d437d4cf672e4e5dfd490ab88d137dd
+          cd spec
+          node formal/escape-multi-edit-reference-v1.mjs
+          node formal/escape-incremental-reference-v1.mjs
+          node formal/escape-summary-projection-reference-v1.mjs
