@@ -1,0 +1,232 @@
+name: Atto ledger exact merged and integrated tree qualification
+on:
+  push:
+    branches: ['ci/atto-ledger-merged-trees-dec05-1234']
+permissions:
+  contents: read
+jobs:
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [0, 2]
+        compiler: [g++, clang++]
+    steps:
+      - name: Fetch public immutable source without credentials and execute focused gate
+        env:
+          EXPECTED_HEAD: 3e849ffd6c71bd448e6eb160b66277853cf10fde
+          GIT_TERMINAL_PROMPT: '0'
+          CXX: ${{ matrix.compiler }}
+          OPT: ${{ matrix.opt }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.forge.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object runtime/MultiPoolReservationLedgerV1.hpp)" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object verification/multi_pool_reservation_ledger_v1.cpp)" = bd9cc9ab6e094dddc4b13f1703190a65547950cf
+          "$CXX" -std=c++20 -O"$OPT" -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I runtime verification/multi_pool_reservation_ledger_v1.cpp -o "$RUNNER_TEMP/multi-pool"
+          "$RUNNER_TEMP/multi-pool" | tee "$RUNNER_TEMP/receipt"
+          echo 'MULTI_POOL_LEDGER_PASS 128 concurrent rounds' | diff - "$RUNNER_TEMP/receipt"
+          test "$(git hash-object verification/multi_pool_observer_check.cpp)" = 86cf58eaa66bd07d70066b808cc81f9168632208
+          "$CXX" -std=c++20 -O"$OPT" -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie -I runtime verification/multi_pool_observer_check.cpp -o "$RUNNER_TEMP/multi-pool-observer"
+          timeout 60s "$RUNNER_TEMP/multi-pool-observer" | tee "$RUNNER_TEMP/observer"
+          echo 'MULTI_POOL_OBSERVER_PASS rounds=20000' | diff - "$RUNNER_TEMP/observer"
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch public immutable source without credentials and execute focused gate
+        env:
+          EXPECTED_HEAD: 2165644e33e5107e5088a9160dc419234dd826b8
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object src/actor_task_lifecycle.rs)" = 043db5097e1f85d4bf7f176c517a487b1017789c
+          test "$(git hash-object tests/actor_task_lifecycle_product.rs)" = f902de03c3c80d16363f7c68cf0bf882369450a0
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          rustc --edition=2021 --test -O tests/actor_task_lifecycle_product.rs -o "$RUNNER_TEMP/product"
+          "$RUNNER_TEMP/product" --nocapture | tee "$RUNNER_TEMP/product.log"
+          grep -Fx 'RUST_CLEANUP_IDENTITY_PASS histories=161051 operations=805255 denials=589656 wrong_identity=94 quarantines=18384 retirements=2' "$RUNNER_TEMP/product.log"
+          cargo test --locked --test task_abi_v1
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch public immutable source without credentials and execute focused gate
+        env:
+          EXPECTED_HEAD: 849cbc1e5b341f921d684a9c4068c485d4113978
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/ContinuationLedgerRefinement.java)" = 6f6735e09a5a672b3ebfc96b10d267ac43ad555c
+          test "$(git hash-object src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java)" = 36cda2410ef465e9c005a82f209c929e8afe1989
+          javac -version
+          javac -Xlint:all -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java verification/ContinuationLedgerRefinement.java
+          for mode in interpreted tiered; do
+            flags=(-Xint)
+            if [ "$mode" = tiered ]; then flags=(); fi
+            timeout 120 java "${flags[@]}" -cp "$RUNNER_TEMP/classes" dev.oreslang.runtime.ContinuationLedgerRefinement > "$RUNNER_TEMP/$mode.out" 2> "$RUNNER_TEMP/$mode.err"
+            test ! -s "$RUNNER_TEMP/$mode.err"
+            cat "$RUNNER_TEMP/$mode.out"
+            printf '%s\n' 'JAVA_LEDGER_PASS profile=0 words=38416 steps=153664 calls=87808 accepted=43650 denied=10386 executed=4884 discarded=5724 replay=606 post_stop_cleanup=276' 'JAVA_LEDGER_PASS profile=1 words=38416 steps=153664 calls=87808 accepted=5884 denied=15316 executed=15377 discarded=20703 replay=4288 post_stop_cleanup=833' 'JAVA_LEDGER_PASS profile=2 words=38416 steps=153664 calls=87808 accepted=3292 denied=18268 executed=8109 discarded=27627 replay=4280 post_stop_cleanup=8109' 'JAVA_LEDGER_QUARANTINE_PASS cases=1' | diff - "$RUNNER_TEMP/$mode.out"
+          done
+          git diff --exit-code HEAD --
+  boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch public immutable source without credentials and execute focused gate
+        env:
+          EXPECTED_HEAD: f7542f776f3263746a544b5691fd8b052e5f472b
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/MultiPoolUnsignedArithmetic.smt2)" = f60b8e69e88443cc370890c850a9832218b69af5
+          test "$(git hash-object verification/ledger-boundary/LedgerBoundary.java)" = e99847b8495ab235c9f07cdc73d2e4a75b7ddd28
+          test "$(git hash-object verification/ledger-boundary/ledger_boundary.cpp)" = e7e2a5939cae1b1e4b164ab98325eb17fb040fb2
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3 openjdk-21-jdk-headless
+          z3 --version
+          timeout 60s z3 -smt2 formal/MultiPoolUnsignedArithmetic.smt2 > "$RUNNER_TEMP/solver" 2> "$RUNNER_TEMP/solver.err"
+          test ! -s "$RUNNER_TEMP/solver.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat sat sat | diff -u - "$RUNNER_TEMP/solver"
+          export GIT_TERMINAL_PROMPT=0
+          fetch_exact() {
+            git init "$1"
+            git -C "$1" -c credential.helper= fetch --no-tags --depth=1 "$2" "$3"
+            test "$(git -C "$1" rev-parse FETCH_HEAD)" = "$3"
+            test "$(git -C "$1" rev-parse 'FETCH_HEAD^{tree}')" = "$4"
+          }
+          fetch_exact "$RUNNER_TEMP/java" https://github.com/atto-lang/atto-source.java.git c1847cb1274bd5e1329f749e167a35c2a152181a 7583adaa8bd81fd7834415df01b21594bc7cbe20
+          fetch_exact "$RUNNER_TEMP/llvm" https://github.com/atto-lang/atto-source.llvm.git 16e4bd0cb9ad766c0aba47b9bd425ae392c030e7 812079bbbb292b534a97944f20efb28a2c98654c
+          git -C "$RUNNER_TEMP/java" show FETCH_HEAD:src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java > "$RUNNER_TEMP/MultiPoolReservationLedgerV1.java"
+          git -C "$RUNNER_TEMP/llvm" show FETCH_HEAD:src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp > "$RUNNER_TEMP/MultiPoolReservationLedgerV1.hpp"
+          test "$(git hash-object "$RUNNER_TEMP/MultiPoolReservationLedgerV1.java")" = 316cf61e29f7dc42355d9d99633d376d560cac5c
+          test "$(git hash-object "$RUNNER_TEMP/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          /usr/lib/jvm/java-21-openjdk-amd64/bin/javac -d "$RUNNER_TEMP/classes" "$RUNNER_TEMP/MultiPoolReservationLedgerV1.java" verification/ledger-boundary/LedgerBoundary.java
+          /usr/lib/jvm/java-21-openjdk-amd64/bin/java -cp "$RUNNER_TEMP/classes" LedgerBoundary > "$RUNNER_TEMP/java.out"
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I"$RUNNER_TEMP" verification/ledger-boundary/ledger_boundary.cpp -o "$RUNNER_TEMP/gcc"
+          clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -I"$RUNNER_TEMP" verification/ledger-boundary/ledger_boundary.cpp -o "$RUNNER_TEMP/clang"
+          "$RUNNER_TEMP/gcc" > "$RUNNER_TEMP/gcc.out"
+          "$RUNNER_TEMP/clang" > "$RUNNER_TEMP/clang.out"
+          for p in java gcc clang; do
+            printf '%s\n' 'LEDGER_BOUNDARY_PASS accepted=3528 denied=6076' | diff -u - "$RUNNER_TEMP/$p.out"
+            cat "$RUNNER_TEMP/$p.out"
+          done
+          test "$(git hash-object verification/ledger-boundary/LedgerHistory.java)" = 'ebb60eb777e83d2fe4a405da853aaeae88d35316'
+          test "$(git hash-object verification/ledger-boundary/ledger_history.cpp)" = '1d481555ff4cdaa25423bd05899a307b635f81a3'
+          /usr/lib/jvm/java-21-openjdk-amd64/bin/javac -cp "$RUNNER_TEMP/classes" -d "$RUNNER_TEMP/classes" verification/ledger-boundary/LedgerHistory.java
+          /usr/lib/jvm/java-21-openjdk-amd64/bin/java -cp "$RUNNER_TEMP/classes" LedgerHistory > "$RUNNER_TEMP/java.history" 2> "$RUNNER_TEMP/java.summary"
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I"$RUNNER_TEMP" verification/ledger-boundary/ledger_history.cpp -o "$RUNNER_TEMP/history-gcc"
+          clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -I"$RUNNER_TEMP" verification/ledger-boundary/ledger_history.cpp -o "$RUNNER_TEMP/history-clang"
+          for p in gcc clang; do
+            timeout 120s "$RUNNER_TEMP/history-$p" > "$RUNNER_TEMP/$p.history" 2> "$RUNNER_TEMP/$p.summary"
+            cmp "$RUNNER_TEMP/java.history" "$RUNNER_TEMP/$p.history"
+            cmp "$RUNNER_TEMP/java.summary" "$RUNNER_TEMP/$p.summary"
+          done
+          test "$(wc -l < "$RUNNER_TEMP/java.history")" -eq 25088
+          cat "$RUNNER_TEMP/java.summary"
+          sha256sum "$RUNNER_TEMP/java.history"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo MERGED_LEDGER_BOUNDARY_PASS configurations=3 cases=28812
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Differential and mutation controls for public source
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          fetch() {
+            git init "$1"
+            git -C "$1" -c credential.helper= fetch --no-tags --depth=1 "https://github.com/$2.git" "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+            git -C "$1" log -1 --format='SOURCE_HEAD_TREE %H %T'
+          }
+          fetch "$RUNNER_TEMP/source" atto-lang/atto-platform-conformance 47f68dadab2d3d70d3a248ffae312426ced5e13f
+          fetch "$RUNNER_TEMP/rs" atto-lang/atto-source.rs a7565d250d406f62651a69f050b2092b19ae6d70
+          fetch "$RUNNER_TEMP/wasm" atto-lang/atto-source.wasm 44d4a2f0ab8c2b7bdf3fb18656fb25c8786746d2
+          cd "$RUNNER_TEMP/source"
+          mkdir -p inputs/rs/src inputs/wasm/src
+          cp "$RUNNER_TEMP/rs/src/actor_task_lifecycle.rs" inputs/rs/src/
+          cp "$RUNNER_TEMP/wasm/src/actor-task-lifecycle.mjs" "$RUNNER_TEMP/wasm/src/cleanup-capture-map.mjs" inputs/wasm/src/
+          test "$(git hash-object inputs/rs/src/actor_task_lifecycle.rs)" = 043db5097e1f85d4bf7f176c517a487b1017789c
+          test "$(git hash-object inputs/wasm/src/actor-task-lifecycle.mjs)" = 59f6590decc9dfa86070d3720af43eedd714b543
+          test "$(git hash-object inputs/wasm/src/cleanup-capture-map.mjs)" = 62c9da9adaa8f56ab7987b39125443bbb2ce25f9
+          node verification/task-cleanup-refinement-v1/trace.mjs generate > cases.txt
+          node verification/task-cleanup-refinement-v1/trace.mjs oracle < cases.txt > expected.txt
+          node verification/task-cleanup-refinement-v1/trace.mjs wasm < cases.txt > wasm.txt
+          cmp expected.txt wasm.txt
+          for opt in 0 3; do
+            rustc --edition=2021 -C overflow-checks=yes -C opt-level="$opt" verification/task-cleanup-refinement-v1/trace.rs -o rust-trace
+            ./rust-trace < cases.txt > rust.txt
+            cmp expected.txt rust.txt
+          done
+          node verification/task-cleanup-refinement-v1/mutations.mjs
+          wc -l cases.txt expected.txt
+          sha256sum expected.txt
+          echo CLEANUP_REFINEMENT_PASS
+  formal_phase:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify merged public model and complete result ledger
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 12965ae25bca05de8edb9ba9ecef1e6910216299
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 12965ae25bca05de8edb9ba9ecef1e6910216299
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/multi-pool-physical-phase-v1.mjs)" = 4b021d20b0ebbbc876ad2fc63eff8d4936057f87
+          timeout 90 node formal/multi-pool-physical-phase-v1.mjs > "$RUNNER_TEMP/phase.json"
+          node --input-type=module - "$RUNNER_TEMP/phase.json" <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const r=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          assert.deepEqual(r.baseline.map(x=>[x.cap,x.states,x.attempts,x.accepted,x.denied]),[[1,1258,63462,4742,58720],[2,11258,591262,64658,526604]]);
+          assert.deepEqual(r.mutants.map(x=>x.name),['partial-debit','early-refund','live-confirm','stale','reopen','wrap','quarantine-refund','peer-write']);
+          assert(r.mutants.every(x=>typeof x.bad==='string'&&x.bad.length>0&&Array.isArray(x.trace)&&x.trace.length>0));
+          console.log('MULTI_POOL_PHYSICAL_PHASE_PASS states=12516 attempts=654724 accepted=69400 denied=585324 mutants=8');
+          JS
