@@ -1,0 +1,66 @@
+name: Rust Ref32 host-width qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/rust-ref32-width.yml']
+permissions:
+  contents: read
+jobs:
+  host-width:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-gnu, i686-unknown-linux-gnu]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch exact public Rust source head and verify complete tree
+        env:
+          SOURCE_HEAD: 'b5ac4a560188ca913e02580b771c95b667fb7f34'
+          SOURCE_TREE: 'd9bcea99e1350eb820aa89cb9cc44e35e9e9736e'
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source write-tree)" = "$SOURCE_TREE"
+          test "$(git -C source hash-object src/actor_slab_heap.rs)" = '8cb27929c4d308ee423aa4b1cad0d64466a4b86f'
+          test "$(git -C source hash-object formal/ActorSlabRefWidthV2.smt2)" = '6e8a5a0490516757ba64324439777fc1040df0ea'
+          git -C source log -1 --format='RUST_SOURCE_HEAD_TREE %H %T'
+      - name: Install target and compile the exact slab unit tests
+        env:
+          TARGET: ${{ matrix.target }}
+          SOURCE_HEAD: 'b5ac4a560188ca913e02580b771c95b667fb7f34'
+          SOURCE_TREE: 'd9bcea99e1350eb820aa89cb9cc44e35e9e9736e'
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" = i686-unknown-linux-gnu ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends gcc-multilib
+            rustup target add "$TARGET"
+          fi
+          rustc --version
+          rustc --edition=2021 --target "$TARGET" --test source/src/actor_slab_heap.rs -o "$RUNNER_TEMP/slab"
+          for name in wide_ref32_rejection_preserves_live_allocation width_safe_extent_preflight compressed32_reference_width_boundary_parity; do
+            timeout 60s "$RUNNER_TEMP/slab" --exact "tests::$name" | tee "$RUNNER_TEMP/$name.out"
+            grep -F '1 passed; 0 failed' "$RUNNER_TEMP/$name.out"
+          done
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source write-tree)" = "$SOURCE_TREE"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+      - name: Execute the exact full-width arithmetic model
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        working-directory: source
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 formal/ActorSlabRefWidthV2.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+          test ! -s "$RUNNER_TEMP/proof.err"
+          printf '%s\n' unsat unsat unsat unsat unsat sat sat | diff - "$RUNNER_TEMP/proof.out"
+          test "$(git hash-object formal/ActorSlabRefWidthV2.smt2)" = '6e8a5a0490516757ba64324439777fc1040df0ea'
+          echo 'RUST_REF32_WIDTH_PROOF_PASS'
