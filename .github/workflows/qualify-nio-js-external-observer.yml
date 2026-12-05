@@ -16,20 +16,20 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git -c credential.helper= init "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source"
-          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.java.git cf28f8127e3033d8066f6b0d2b95f6351c14e241
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.java.git 9caa6ebf15908e383e230d60c35f6754ea601507
           git checkout --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = 'cf28f8127e3033d8066f6b0d2b95f6351c14e241'
+          test "$(git rev-parse HEAD)" = '9caa6ebf15908e383e230d60c35f6754ea601507'
           test "$(git hash-object 'src/test/java/dev/oreslang/runtime/NioReadinessGroupTest.java')" = '337aa73c501c4d42a0fc9a226dc19edd2736924b'
-          test "$(git hash-object '.github/workflows/java-nio-stall-peer-rearm.yml')" = 'ace5a9801318a7d1669dc3bf8b68ba8405685493'
+          test "$(git hash-object '.github/workflows/java-nio-stall-peer-rearm.yml')" = 'a004d9b36bdfd2fc32a55b04acc27b5cdb1ca59a'
           test -z "$(git status --porcelain --untracked-files=all)"
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "cf28f8127e3033d8066f6b0d2b95f6351c14e241"
+          test "$(git rev-parse HEAD)" = "9caa6ebf15908e383e230d60c35f6754ea601507"
           git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless maven
           export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
           export PATH="$JAVA_HOME/bin:$PATH"
-          mvn -B -Dtest=NioReadinessGroupTest test | tee "$RUNNER_TEMP/nio"
+          mvn -B -Dmaven.compiler.enablePreview=true -DargLine=--enable-preview -Dtest=NioReadinessGroupTest test | tee "$RUNNER_TEMP/nio"
           grep -F 'JAVA_NIO_STALLED_PEER_REARM_PASS peers=128 profiles=2' "$RUNNER_TEMP/nio"
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
