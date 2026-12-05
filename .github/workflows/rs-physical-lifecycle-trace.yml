@@ -1,0 +1,54 @@
+name: rs actual host physical lifecycle trace
+on:
+  pull_request:
+    paths: ['verification/physical_lifecycle_trace.rs', 'formal/actor-physical-lifecycle-trace-v1.mjs', '.github/workflows/rs-physical-lifecycle-trace.yml', 'src/multi_pool_reservation_ledger_v1.rs', 'src/multi_pool_scoped_allocation_v1.rs', 'src/state_admission.rs']
+  push:
+    branches: [main]
+    paths: ['verification/physical_lifecycle_trace.rs', 'formal/actor-physical-lifecycle-trace-v1.mjs', '.github/workflows/rs-physical-lifecycle-trace.yml', 'src/multi_pool_reservation_ledger_v1.rs', 'src/multi_pool_scoped_allocation_v1.rs', 'src/state_admission.rs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Compile local admission and actual scoped allocator and validate traces
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(git hash-object 'verification/physical_lifecycle_trace.rs')" = "$(git rev-parse 'HEAD:verification/physical_lifecycle_trace.rs')"
+          test "$(git hash-object 'formal/actor-physical-lifecycle-trace-v1.mjs')" = "$(git rev-parse 'HEAD:formal/actor-physical-lifecycle-trace-v1.mjs')"
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = "$(git rev-parse 'HEAD:src/multi_pool_reservation_ledger_v1.rs')"
+          test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = "$(git rev-parse 'HEAD:src/multi_pool_scoped_allocation_v1.rs')"
+          test "$(git hash-object 'src/state_admission.rs')" = "$(git rev-parse 'HEAD:src/state_admission.rs')"
+          test "$(git hash-object 'formal/actor-physical-lifecycle-trace-v1.mjs')" = '2a1dc85c90ecf9fae7fba42dcdab6c0c40848764'
+          for opt in 0 3; do
+            rustc --edition=2021 --cfg backend_rs -D warnings -C opt-level="$opt" -C overflow-checks=yes 'verification/physical_lifecycle_trace.rs' -o "$RUNNER_TEMP/trace"
+            for mode in running unstarted handoff fail1 fail2; do
+              for round in {1..16}; do
+                timeout 15 "$RUNNER_TEMP/trace" "$mode" > "$RUNNER_TEMP/trace.json"
+                node 'formal/actor-physical-lifecycle-trace-v1.mjs' < "$RUNNER_TEMP/trace.json" >/dev/null
+              done
+              echo "OBSERVED_RUST_TRACE_PASS opt=$opt $mode rounds=16"
+            done
+            "$RUNNER_TEMP/trace" handoff > "$RUNNER_TEMP/trace.json"
+            node --input-type=module - "$RUNNER_TEMP/trace.json" <<'JS' > "$RUNNER_TEMP/early.json"
+          import fs from 'node:fs';
+          const t=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          const settlement=t.events.pop();
+          t.events.splice(t.events.findIndex(e=>e.op==='release_begin'),0,settlement);
+          console.log(JSON.stringify(t));
+          JS
+            if node 'formal/actor-physical-lifecycle-trace-v1.mjs' < "$RUNNER_TEMP/early.json" > "$RUNNER_TEMP/bad.log" 2>&1; then exit 1; fi
+            grep -F 'Error: premature settlement' "$RUNNER_TEMP/bad.log"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'RUST_PHYSICAL_TRACE_PASS cases=160 mutations=2'
