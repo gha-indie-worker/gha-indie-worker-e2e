@@ -1,0 +1,36 @@
+name: Atto compiled imported task backing
+on:
+  push:
+    branches: ['ci/atto-host-task-compiler-dec05-1628']
+permissions:
+  contents: read
+jobs:
+  task:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Exact public checked compiler task qualification
+        env:
+          EXPECTED_HEAD: a141cd54a0b07191713d11df2f07d1bd0b0a833a
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/wasm.rs')" = 1e4a38f646de5030f5716fafb7e5d118c0d28952
+          test "$(git hash-object 'src/lib.rs')" = 30006f8f6a5bf131e0b5cbe7fa62c342cb2f8459
+          test "$(git hash-object 'src/bin/attoc.rs')" = 6148a7ba63da7ea91794af33fe210d60830d5b07
+          test "$(git hash-object 'tests/host_backed_task_v1.rs')" = 964a97f264cd2e1b96908d5bac70cb232529f28c
+          test "$(git hash-object 'src/wasm/task_runtime.rs')" = 090340ec787dc6db5723e7fe8f8fa0cb210df3dd
+          test "$(git hash-object 'src/task_turn_bound.rs')" = b5313e3c2fd92ef0a537ee4a73d6a7fa9e03b9e7
+          cargo test --locked --test host_backed_task_v1 -- --nocapture
+          cargo test --locked --test task_abi_v1
+          cargo build --locked --bin attoc
+          printf '%s\n' 'pub susp fnc main(): int { val n = 40; await sleeper(1ms); return n + 2; }' > "$RUNNER_TEMP/guest.atto"
+          target/debug/attoc --host-backed-task-v1 "$RUNNER_TEMP/guest.atto" -o "$RUNNER_TEMP/guest.wasm"
+          test -s "$RUNNER_TEMP/guest.wasm"
