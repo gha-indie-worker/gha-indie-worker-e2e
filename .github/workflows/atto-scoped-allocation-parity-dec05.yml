@@ -1,0 +1,265 @@
+name: Atto multi-pool allocator and host parity qualification
+on:
+  push:
+    branches: ['ci/atto-scoped-allocation-parity-dec05']
+permissions:
+  contents: read
+jobs:
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch public immutable commit and run audited focused steps
+        env:
+          EXPECTED_HEAD: 800f3189a415fdba93c9be58b3c1ddf20d66af63
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          inc=src/main/cpp/oreslang/runtime
+          src=verification/multi_pool_scoped_allocation.cpp
+          test "$(git hash-object "$inc/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object "$inc/MultiPoolScopedAllocationV1.hpp")" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object "$src")" = e8cd1c1bf8e7b42bd695f2e0a4d361a2bced6bc4
+          test "$(git hash-object formal/ScopedAllocationCharge.smt2)" = d76a08d1676eebf0b3791b3dc87d137df9b2a0d8
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/ScopedAllocationCharge.smt2 > "$RUNNER_TEMP/actual" 2> "$RUNNER_TEMP/err"
+          test ! -s "$RUNNER_TEMP/err"
+          printf '%s\n' unsat unsat unsat unsat sat sat | diff -u - "$RUNNER_TEMP/actual"
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I"$inc" "$src" -o "$RUNNER_TEMP/gcc"
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -I"$inc" "$src" -o "$RUNNER_TEMP/clang"
+          for mode in gcc clang; do
+            timeout 60s "$RUNNER_TEMP/$mode" > "$RUNNER_TEMP/$mode.out"
+            printf '%s\n' 'SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 freed=810 denials=2' | diff -u - "$RUNNER_TEMP/$mode.out"
+            cat "$RUNNER_TEMP/$mode.out"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+  hdl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch public immutable commit and run audited focused steps
+        env:
+          EXPECTED_HEAD: 3c28276bddb8b840d912c3dab1a63682f9e17b8d
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.hdl.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends iverilog yosys z3
+          test "$(git hash-object formal/MultiPoolLedgerWord.smt2)" = d292571f2482dcb2be831e5d8f46a3f9e27fceed
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {execFileSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/MultiPoolLedgerWord.smt2','utf8');
+          const solve=x=>execFileSync('z3',['-in'],{input:x,encoding:'utf8',timeout:60000}).trim().split(/\r?\n/);
+          assert.deepEqual(solve(s),[...Array(10).fill('unsat'),...Array(5).fill('sat')]);
+          for(const [old,replacement,q] of [['(bvule a1 (bvsub cap1 u1))','true',1],['(distinct g max) (bvule a0','true (bvule a0',4],['(= h g)','true',5],['reserve selected (not active)','reserve (not active)',8],['(not reserve) active (= h g)','(not reserve) (= h g)',9]]){
+            assert(s.includes(old));const r=solve(s.replace(old,replacement));assert.equal(r.length,15);assert.equal(r[q-1],'sat');console.log('DETECTED',q);
+          }
+          console.log('HDL_WORD_PROOF_PASS unsat=10 sat=5 mutations=5');
+          JS
+          node tests/formal/multi-pool-ledger-vectors.mjs check
+          node tests/formal/multi-pool-ledger-vectors.mjs vectors > "$RUNNER_TEMP/vectors"
+          iverilog -g2012 -s multi_pool_ledger_tb -o "$RUNNER_TEMP/rtl" rtl/atto_multi_pool_ledger.sv tests/formal/multi-pool-ledger-tb.sv
+          vvp "$RUNNER_TEMP/rtl" +vectors="$RUNNER_TEMP/vectors" | tee "$RUNNER_TEMP/pass"
+          grep -Fx 'HDL_LEDGER_PASS rows=62780' "$RUNNER_TEMP/pass"
+          for m in 1 2 3; do
+            iverilog -g2012 -s multi_pool_ledger_tb -Pmulti_pool_ledger_tb.MUTANT="$m" -o "$RUNNER_TEMP/mutant" rtl/atto_multi_pool_ledger.sv tests/formal/multi-pool-ledger-tb.sv
+            if vvp "$RUNNER_TEMP/mutant" +vectors="$RUNNER_TEMP/vectors" > "$RUNNER_TEMP/mutant.log" 2>&1; then exit 1; fi
+            grep -F LEDGER_MISMATCH "$RUNNER_TEMP/mutant.log"
+          done
+          yosys -Q -p 'read_verilog -sv rtl/atto_multi_pool_ledger.sv; hierarchy -check -top atto_multi_pool_ledger; synth -top atto_multi_pool_ledger; check -assert; stat'
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch public immutable commit and run audited focused steps
+        env:
+          EXPECTED_HEAD: b6cf8a8c2282e2045fbd543ff57c544057ec0b72
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          d=verification/MultiPoolReservationLedger
+          test "$(git hash-object "$d/trace.mjs")" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node "$d/trace.mjs" generate > "$RUNNER_TEMP/cases"
+          node "$d/trace.mjs" oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          for profile in Debug Release; do
+            dotnet build "$d/MultiPoolReservationLedger.csproj" -c "$profile" --nologo
+            dotnet "$d/bin/$profile/net8.0/MultiPoolReservationLedger.dll" < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/$profile.trace"
+            cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/$profile.trace"
+          done
+          echo MULTIPOOL_NET_PASS histories=164100 transitions=664600 configurations=2
+          set -euo pipefail
+          d=verification/MultiPoolReservationLedger
+          test "$(git hash-object "$d/LedgerTwoSlots.cs")" = 8abbdd2de487f10d42533d8f28db6cac096ad45b
+          test "$(git hash-object "$d/Program.cs")" = 26a83e741c18635cd34fa68b3ef66e6bb78d9c78
+          test "$(git hash-object formal/MultiPoolFlatIndex.smt2)" = 9f941dedd8cd632cac5652694d059225553799df
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/MultiPoolFlatIndex.smt2 > "$RUNNER_TEMP/index.smt" 2> "$RUNNER_TEMP/index.err"
+          test ! -s "$RUNNER_TEMP/index.err"
+          printf '%s\n' unsat unsat unsat unsat sat sat | diff -u - "$RUNNER_TEMP/index.smt"
+          for profile in Debug Release; do
+            timeout 120s dotnet "$d/bin/$profile/net8.0/MultiPoolReservationLedger.dll" --two-slots > "$RUNNER_TEMP/$profile.two"
+            printf '%s\n' 'LEDGER_TWO_SLOTS_PASS histories=250000 second_accepted=86569 both=33594' | diff -u - "$RUNNER_TEMP/$profile.two"
+            cat "$RUNNER_TEMP/$profile.two"
+          done
+          echo MULTIPOOL_NET_TWO_SLOT_PASS histories=500000 configurations=2
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch public immutable commit and run audited focused steps
+        env:
+          EXPECTED_HEAD: cc96a59049a4d46cc46340e1ac6153557a119140
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/actual"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          echo MULTIPOOL_JS_PASS histories=164100 transitions=664600
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch public immutable commit and run audited focused steps
+        env:
+          EXPECTED_HEAD: cbedceefa84c3525abbb6328697c965e0e86d0d2
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/actual"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          echo MULTIPOOL_JS_PASS histories=164100 transitions=664600
+  conformance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch public immutable commit and run audited focused steps
+        env:
+          EXPECTED_HEAD: f3bb145c77bb18ffff07dd86fa46639e5536fe8e
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          d=verification/multi-pool-actual-refinement-v1
+          test "$(git hash-object "$d/MultiPoolTrace.java")" = '36f2787b518465a7019a71ffc70fbf139d129c53'
+          test "$(git hash-object "$d/trace.cpp")" = '8a9ffdd8ab348d48827ef89be80c75efa7542039'
+          test "$(git hash-object "$d/trace.rs")" = 'a9db626a852b4ea84edcab9b3c0c7332d4a9eece'
+          test "$(git hash-object "$d/trace.mjs")" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          test "$(git hash-object "$d/loom_history.rs")" = 'a038f64db055987b8976af8ab58a2f5b2b2c4827'
+          t="$RUNNER_TEMP/multipool"
+          mkdir -p "$t/$d"
+          cp "$d/"*.rs "$d/"*.cpp "$d/"*.java "$d/"*.mjs "$t/$d/"
+          export GIT_TERMINAL_PROMPT=0
+          fetch_public() {
+            git init -q "$t/repo-$1"
+            git -C "$t/repo-$1" -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/atto-source.$1.git" "$2"
+            test "$(git -C "$t/repo-$1" rev-parse FETCH_HEAD)" = "$2"
+          }
+          fetch_public java c1847cb1274bd5e1329f749e167a35c2a152181a
+          fetch_public llvm 16e4bd0cb9ad766c0aba47b9bd425ae392c030e7
+          fetch_public forge 3e849ffd6c71bd448e6eb160b66277853cf10fde
+          fetch_public rs cf0747f635d5360332d7c0a65038deea0f8e94d0
+          fetch_public cranelift 89ed8e581493e652c6247b4e92d58ea1ba2c9a91
+          extract() {
+            mkdir -p "$(dirname "$t/$3")"
+            git -C "$t/repo-$1" show "FETCH_HEAD:$2" > "$t/$3"
+            test "$(git hash-object "$t/$3")" = "$4"
+          }
+          extract java src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java inputs/java/MultiPoolReservationLedgerV1.java 316cf61e29f7dc42355d9d99633d376d560cac5c
+          extract llvm src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp inputs/llvm/MultiPoolReservationLedgerV1.hpp 88677b213ef1f0fde8b7924d93df7208a49593d5
+          extract forge runtime/MultiPoolReservationLedgerV1.hpp inputs/forge/MultiPoolReservationLedgerV1.hpp 88677b213ef1f0fde8b7924d93df7208a49593d5
+          for b in rs cranelift; do
+            extract "$b" src/multi_pool_reservation_ledger_v1.rs "inputs/$b/src/multi_pool_reservation_ledger_v1.rs" a49463e0de0453c58026a7f1129699e468a12c76
+          done
+          extract rs src/multi_pool_reservation_ledger_v1.rs src/multi_pool_reservation_ledger_v1.rs a49463e0de0453c58026a7f1129699e468a12c76
+          extract rs verification/multi-pool-ledger-loom/Cargo.toml verification/multi-pool-ledger-loom/Cargo.toml d4abc77e2276066966211b7055273ead964778c4
+          extract rs verification/multi-pool-ledger-loom/Cargo.lock verification/multi-pool-ledger-loom/Cargo.lock 83ae342f0f2c344937aee843cf8b8e3098fff360
+          cd "$t"
+          node "$d/trace.mjs" generate > cases
+          node "$d/trace.mjs" oracle < cases > expected
+          test "$(wc -l < cases)" -eq 164100
+          test "$(wc -l < expected)" -eq 664600
+          echo '8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  expected' | sha256sum --check
+          javac -d classes inputs/java/MultiPoolReservationLedgerV1.java "$d/MultiPoolTrace.java"
+          java -cp classes MultiPoolTrace < cases > java.trace
+          cmp expected java.trace
+          for backend in llvm forge; do
+            g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I "inputs/$backend" "$d/trace.cpp" -o "$backend"
+            "./$backend" < cases > "$backend.trace"
+            cmp expected "$backend.trace"
+          done
+          for backend in rs cranelift; do
+            if [ "$backend" = cranelift ]; then cp inputs/cranelift/src/multi_pool_reservation_ledger_v1.rs inputs/rs/src/; fi
+            for opt in 0 3; do
+              rustc --edition 2021 -C opt-level="$opt" -C overflow-checks=yes -D warnings "$d/trace.rs" -o "$backend-$opt"
+              "./$backend-$opt" < cases > "$backend-$opt.trace"
+              cmp expected "$backend-$opt.trace"
+            done
+          done
+          sha256sum *.trace expected
+          echo MULTIPOOL_FIVE_PASS histories=164100 transitions=664600 configurations=7
+          mkdir -p verification/multi-pool-ledger-loom/tests
+          cp "$d/loom_history.rs" verification/multi-pool-ledger-loom/tests/history.rs
+          unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+          cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --test history -- --nocapture | tee loom.log
+          grep -F '3 passed; 0 failed; 0 ignored' loom.log
