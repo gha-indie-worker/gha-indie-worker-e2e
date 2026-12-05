@@ -1,0 +1,38 @@
+name: Java multi-pool ledger candidate
+on:
+  pull_request:
+    paths: ['src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java', 'ci/formal/MultiPoolReservationLedgerCheck.java', '.github/workflows/multi-pool-value-receipts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        java: ['21', '25']
+        mode: ['mixed', 'interpreted']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Source-local JDK and exact blob checks
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          JDK: ${{ matrix.java }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$(printenv JAVA_HOME_${JDK}_X64)"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java)" = 316cf61e29f7dc42355d9d99633d376d560cac5c
+          test "$(git hash-object ci/formal/MultiPoolReservationLedgerCheck.java)" = 4d3e28bf880650f5a22eaea7e6fc2d71332a5edf
+          javac -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java ci/formal/MultiPoolReservationLedgerCheck.java
+          opts=()
+          if [[ "$MODE" == interpreted ]]; then opts=(-Xint); fi
+          java "${opts[@]}" -cp "$RUNNER_TEMP/classes" MultiPoolReservationLedgerCheck | tee "$RUNNER_TEMP/receipt"
+          echo 'JAVA_MULTI_POOL_PASS 128 concurrent rounds 100000 zero-thread-allocation operations' | diff - "$RUNNER_TEMP/receipt"
