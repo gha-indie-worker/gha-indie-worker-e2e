@@ -1,0 +1,61 @@
+name: Atto Rust and Cranelift exact scoped backing
+on:
+  push:
+    branches: ['ci/atto-rust-cranelift-scoped-backing-dec05']
+permissions:
+  contents: read
+jobs:
+  rs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch immutable public source and run source-local scoped backing gate
+        env:
+          EXPECTED_HEAD: 2a0ba12e283015039f3d812fa537bfe521e9ce6e
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object src/multi_pool_scoped_allocation_v1.rs)" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object verification/multi_pool_scoped_allocation_v1.rs)" = 54359507dda6f9f58c3c57b0d060efa5157b7ed5
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/multi_pool_scoped_allocation_v1.rs -o "$RUNNER_TEMP/scope-$opt"
+            "$RUNNER_TEMP/scope-$opt" --nocapture | tee "$RUNNER_TEMP/receipt-$opt"
+            grep -F 'RUST_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 allocations=810' "$RUNNER_TEMP/receipt-$opt"
+            grep -F '8 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/receipt-$opt"
+          done
+
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch immutable public source and run source-local scoped backing gate
+        env:
+          EXPECTED_HEAD: a25c48fecb67c19feffd1105dfa27b5327285362
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object src/multi_pool_scoped_allocation_v1.rs)" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object verification/multi_pool_scoped_allocation_v1.rs)" = 54359507dda6f9f58c3c57b0d060efa5157b7ed5
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/multi_pool_scoped_allocation_v1.rs -o "$RUNNER_TEMP/scope-$opt"
+            "$RUNNER_TEMP/scope-$opt" --nocapture | tee "$RUNNER_TEMP/receipt-$opt"
+            grep -F 'RUST_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 allocations=810' "$RUNNER_TEMP/receipt-$opt"
+            grep -F '8 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/receipt-$opt"
+          done
+
