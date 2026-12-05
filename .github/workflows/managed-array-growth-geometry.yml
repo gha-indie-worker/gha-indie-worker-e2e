@@ -45,7 +45,7 @@ jobs:
             ['(define-fun offset () Int (+ nb len))','(define-fun offset () Int (+ nb nc))',4],
             ['(<= (* 8 (+ used (* 2 cap))) budget)','true',5],
             ['(ite grow used base)','base',6],
-            ['(< cap 16)','true',8],
+            ['(or (< len cap) grow)','(or (<= len cap) grow)',8],
             ['(and (<= 0 idx) (< idx len))','(and (<= 0 idx) (<= idx len))',10],
             ['(ite grow (+ used (* 2 cap)) used)','(ite grow (+ used cap) used)',12]
           ];
