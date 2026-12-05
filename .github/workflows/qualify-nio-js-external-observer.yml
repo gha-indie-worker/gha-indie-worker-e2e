@@ -16,14 +16,14 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git -c credential.helper= init "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source"
-          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.java.git 9caa6ebf15908e383e230d60c35f6754ea601507
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.java.git aa6325a1b7d76d2ae4ebacc6ee304f33a735b4a4
           git checkout --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = '9caa6ebf15908e383e230d60c35f6754ea601507'
-          test "$(git hash-object 'src/test/java/dev/oreslang/runtime/NioReadinessGroupTest.java')" = '337aa73c501c4d42a0fc9a226dc19edd2736924b'
+          test "$(git rev-parse HEAD)" = 'aa6325a1b7d76d2ae4ebacc6ee304f33a735b4a4'
+          test "$(git hash-object 'src/test/java/dev/oreslang/runtime/NioReadinessGroupTest.java')" = '13d084b57a12f9e4c0e2df81ed47e43f1a1a003f'
           test "$(git hash-object '.github/workflows/java-nio-stall-peer-rearm.yml')" = 'a004d9b36bdfd2fc32a55b04acc27b5cdb1ca59a'
           test -z "$(git status --porcelain --untracked-files=all)"
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "9caa6ebf15908e383e230d60c35f6754ea601507"
+          test "$(git rev-parse HEAD)" = "aa6325a1b7d76d2ae4ebacc6ee304f33a735b4a4"
           git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless maven
