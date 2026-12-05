@@ -8,6 +8,8 @@
 #include <functional>
 #include <memory>
 #include <limits>
+#include <list>
+#include <new>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -24,6 +26,7 @@ private:
     friend struct TaskCancellationTestAccess;
 #endif
     struct Registration;
+    using DispatchQueue = std::list<std::function<void()>>;
 
 public:
     using Ptr = std::shared_ptr<TaskCancellation>;
@@ -331,7 +334,7 @@ private:
 
         bool deliver = false;
         bool discard = false;
-        bool track_immediate = false;
+        DispatchQueue prepared;
         {
             std::lock_guard<std::mutex> guard(graph_mutex());
             /*
@@ -346,11 +349,24 @@ private:
             // fence still owns a delivery obligation, even when dispatch()
             // queues it reentrantly. Post-fence cleanup has no lifetime
             // admission authority and does not reopen detached membership.
-            if (deliver && !retired_) {
-                if (immediate_delivery_debt_ == std::numeric_limits<std::size_t>::max())
+            if (deliver) {
+                const bool tracked = !retired_;
+                if (tracked && immediate_delivery_debt_ == std::numeric_limits<std::size_t>::max())
                     throw std::overflow_error("immediate callback debt exhausted");
-                ++immediate_delivery_debt_;
-                track_immediate = true;
+                // Prepare both the callable and its queue node before debt
+                // admission. A preparation exception rejects registration
+                // without a published obligation. Splice cannot allocate.
+                prepare_dispatch(prepared, [registration, authority = shared_from_this(), tracked] {
+                    std::exception_ptr first_failure;
+                    try { registration->deliver(); }
+                    catch (...) { first_failure = std::current_exception(); }
+                    if (tracked) {
+                        try { authority->finish_immediate_delivery(); }
+                        catch (...) { if (!first_failure) first_failure = std::current_exception(); }
+                    }
+                    if (first_failure) std::rethrow_exception(first_failure);
+                });
+                if (tracked) ++immediate_delivery_debt_;
             }
             if (!discard && !deliver) {
                 // IDs are only compared inside this authority. Allocate in
@@ -367,22 +383,7 @@ private:
             }
         }
         if (discard) registration->close();
-        else if (deliver) {
-            if (track_immediate) {
-                // Keep the authority alive through queued delivery. Exceptions
-                // from user hooks must not strand the completion obligation.
-                dispatch([registration, authority = shared_from_this()] {
-                    std::exception_ptr first_failure;
-                    try { registration->deliver(); }
-                    catch (...) { first_failure = std::current_exception(); }
-                    try { authority->finish_immediate_delivery(); }
-                    catch (...) { if (!first_failure) first_failure = std::current_exception(); }
-                    if (first_failure) std::rethrow_exception(first_failure);
-                });
-            } else {
-                dispatch([registration] { registration->deliver(); });
-            }
-        }
+        else if (deliver) dispatch_prepared(prepared);
         return Subscription(std::move(registration));
     }
 
@@ -442,16 +443,34 @@ private:
         }
     }
 
-    static void dispatch(std::function<void()> action) {
-        static thread_local bool draining = false;
-        static thread_local std::deque<std::function<void()>> queue;
-        if (draining) {
-            queue.push_back(std::move(action));
-            return;
-        }
+#ifdef ORESLANG_TASK_CANCELLATION_TESTING
+    static bool& fail_next_dispatch_preparation() {
+        static thread_local bool fail = false;
+        return fail;
+    }
+#endif
+    template<class Action>
+    static void prepare_dispatch(DispatchQueue& prepared, Action&& action) {
+#ifdef ORESLANG_TASK_CANCELLATION_TESTING
+        if (std::exchange(fail_next_dispatch_preparation(), false)) throw std::bad_alloc();
+#endif
+        prepared.emplace_back(std::forward<Action>(action));
+    }
 
+    static void dispatch(std::function<void()> action) {
+        DispatchQueue prepared;
+        prepare_dispatch(prepared, std::move(action));
+        dispatch_prepared(prepared);
+    }
+
+    static void dispatch_prepared(DispatchQueue& prepared) {
+        static thread_local bool draining = false;
+        static thread_local DispatchQueue queue;
+        static_assert(noexcept(queue.splice(queue.end(), prepared)),
+                      "committing prepared callbacks must not allocate");
+        queue.splice(queue.end(), prepared);
+        if (draining) return;
         draining = true;
-        queue.push_back(std::move(action));
         std::exception_ptr first_failure;
         while (!queue.empty()) {
             auto current = std::move(queue.front());

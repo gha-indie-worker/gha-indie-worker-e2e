@@ -378,6 +378,9 @@ static void invalid_reasons_fail_without_cancelling() {
 
 namespace oreslang::runtime {
 struct TaskCancellationTestAccess {
+    static void fail_next_dispatch() {
+        TaskCancellation::fail_next_dispatch_preparation() = true;
+    }
     static void seed_fresh(TaskCancellation& task, std::uint64_t last) {
         std::lock_guard<std::mutex> lock(TaskCancellation::graph_mutex());
         if (task.last_registration_id_ != 0 || !task.revokers_.empty() ||
@@ -526,7 +529,48 @@ static void immediate_callback_lifetime_retirement_barrier() {
     assert(calls == 2 && count == 1);
 }
 
+// Deterministic bad_alloc injection at the dispatch preparation boundary.
+static void dispatch_preparation_failure_is_atomic() {
+    using Access = oreslang::runtime::TaskCancellationTestAccess;
+    for (bool nested : {false, true}) {
+        auto parent = TaskCancellation::root();
+        auto child = parent->child();
+        unsigned calls = 0, notices = 0;
+        assert(!parent->seal_and_observe_child_quiescence([&] { ++notices; }));
+        auto reject_and_retry = [&] {
+            Access::fail_next_dispatch();
+            bool rejected = false;
+            try { child->on_revoke([&] { calls += 100; }); }
+            catch (const std::bad_alloc&) { rejected = true; }
+            assert(rejected && calls == 0);
+            child->on_revoke([&] { assert(notices == 0); ++calls; });
+            child->retire();
+        };
+        if (nested) {
+            child->on_revoke(reject_and_retry);
+            assert(child->cancel());
+        } else {
+            assert(child->cancel());
+            reject_and_retry();
+        }
+        assert(calls == 1 && notices == 1);
+        parent->retire();
+    }
+    // Post-fence preparation failure also rejects without poisoning dispatch.
+    auto task = TaskCancellation::root();
+    task->retire();
+    unsigned calls = 0;
+    Access::fail_next_dispatch();
+    bool rejected = false;
+    try { task->on_revoke([&] { calls += 100; }); }
+    catch (const std::bad_alloc&) { rejected = true; }
+    assert(rejected && calls == 0);
+    task->on_revoke([&] { ++calls; });
+    assert(calls == 1);
+}
+
 int main() {
+    dispatch_preparation_failure_is_atomic();
     immediate_callback_lifetime_retirement_barrier();
     captured_callback_lifetime_retirement_barrier();
     registration_identity_exhaustion();

@@ -1,4 +1,4 @@
-name: Public captured cancellation exact native regression
+name: Public prepared cancellation dispatch actual suite
 on:
   push:
     branches: ['ci/public-captured-cancel-1632-20261205']
@@ -16,32 +16,16 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify public module bytes and toolchain
+      - name: Verify public source bytes
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git hash-object src/main/cpp/oreslang/runtime/TaskCancellation.hpp)" = 0eff6ef8a2d5507f71b4a62e5b6071957f880b3a
-          test "$(git hash-object tests/native_task_cancellation_test.cpp)" = 2ccb712aa286a7c78a0e5475da32612b2f5acf00
-          test "$(git hash-object baseline/oreslang/runtime/TaskCancellation.hpp)" = 45692747acab8f3414d922b8b3aea1f23202ccda
-          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.llvm head=436822d5c5b8fd683732444f2711a32e28588a97 tree=6e81bb047d7948b48a2b735836256f91cce63beb'
+          test "$(git hash-object src/main/cpp/oreslang/runtime/TaskCancellation.hpp)" = c71f5afb07dc32fbf79a65f45e424c575f56c907
+          test "$(git hash-object tests/native_task_cancellation_test.cpp)" = d71657b375370a84931b1127f42b264097759f57
+          grep -F 'dispatch_preparation_failure_is_atomic();' tests/native_task_cancellation_test.cpp
+          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.llvm head=fc0c5090bf56695720e5b4747cb7ed72a8fa1ae4 tree=73ea2fbf5b1272babce3c1aa9fe514ce28266e37'
           git log -1 --format='CARRIER %H %T'
-          ${{ matrix.compiler }} --version
-      - name: Require original header to fail new regression
-        env:
-          CXX: ${{ matrix.compiler }}
-        run: |
-          set -euo pipefail
-          "$CXX" -std=c++17 -O2 -Wall -Wextra -Werror -pthread -Ibaseline tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/baseline"
-          ulimit -c 0
-          set +e
-          timeout 60s "$RUNNER_TEMP/baseline" > "$RUNNER_TEMP/baseline.log" 2>&1
-          rc=$?
-          set -e
-          cat "$RUNNER_TEMP/baseline.log"
-          test "$rc" = 134
-          grep -F '!early' "$RUNNER_TEMP/baseline.log"
-          echo 'BASELINE_REJECTED_PREMATURE_NOTIFICATION'
-      - name: Execute actual suite in debug release and sanitizers
+      - name: Actual debug optimized and sanitizer suites
         env:
           CXX: ${{ matrix.compiler }}
         run: |
@@ -54,13 +38,39 @@ jobs:
             esac
             "$CXX" -std=c++17 -Wall -Wextra -Werror -pthread "${flags[@]}" -Isrc/main/cpp tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/candidate"
             timeout 90s "$RUNNER_TEMP/candidate"
-            echo "ACTUAL_CAPTURED_CANCEL_PASS $CXX $mode"
+            echo "PREPARED_DISPATCH_PASS $CXX $mode"
           done
-          git diff --exit-code HEAD
-      - name: ThreadSanitizer actual suite (GCC)
+      - name: Mutation moves preparation after debt admission
+        env:
+          CXX: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mutant/oreslang/runtime"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          s=Path('src/main/cpp/oreslang/runtime/TaskCancellation.hpp').read_text()
+          a='                prepare_dispatch(prepared, [registration, authority = shared_from_this(), tracked] {'
+          b='                if (tracked) ++immediate_delivery_debt_;'
+          assert s.count(a)==1 and s.count(b)==1
+          s=s.replace(b,'',1).replace(a,b+'\n'+a,1)
+          (Path(os.environ['RUNNER_TEMP'])/'mutant/oreslang/runtime/TaskCancellation.hpp').write_text(s)
+          PY
+          "$CXX" -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I"$RUNNER_TEMP/mutant" tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/mutation"
+          ulimit -c 0
+          set +e
+          timeout 60s "$RUNNER_TEMP/mutation" > "$RUNNER_TEMP/mutation.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/mutation.log"
+          test "$rc" = 134
+          grep -F 'calls == 1 && notices == 1' "$RUNNER_TEMP/mutation.log"
+          echo 'PREPARE_AFTER_CHARGE_MUTATION_DETECTED'
+      - name: GCC ThreadSanitizer
         if: matrix.compiler == 'g++'
         run: |
           set -euo pipefail
           g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=thread -fno-pie -no-pie -Isrc/main/cpp tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/tsan"
           TSAN_OPTIONS=halt_on_error=1 timeout 90s "$RUNNER_TEMP/tsan"
-          echo 'ACTUAL_IMMEDIATE_CANCEL_TSAN_PASS'
+          echo 'PREPARED_DISPATCH_TSAN_PASS'
+          git diff --exit-code HEAD --
