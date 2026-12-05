@@ -188,3 +188,35 @@ jobs:
             puts "JAVA_BASELINE tests=#{total} failures=#{failures} errors=#{errors}"
           '
           test "$(git rev-parse HEAD)" = 0bc57e8340a520c2df38e698ea0182a19f6d1a19
+
+  stop_cas_history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [g++, clang++]
+        mode: [optimized, sanitized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact shared STOP CAS concurrent history checker
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          CC: ${{ matrix.cc }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object mirrors/atto-source.js/verification/stop-receipt-reclaim-cas.cpp)" = 137f2ade24184772a854c36d353932c502726c32
+          test "$(git hash-object mirrors/atto-source.js/verification/stop-receipt-cas-linearizability.cpp)" = ccf1318a93e060282041534c82bdede43d64bd2b
+          test "$(git hash-object mirrors/atto-source.js/formal/StopReceiptCASLinearizability.md)" = eafd23429ebe020c020853bc4e70280bfd3ccfe7
+          flags=(-std=c++17 -pthread -O2 -Wall -Wextra -Werror)
+          if [ "$MODE" = sanitized ]; then flags=(-std=c++17 -pthread -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all); fi
+          "$CC" "${flags[@]}" mirrors/atto-source.js/verification/stop-receipt-cas-linearizability.cpp -o "$RUNNER_TEMP/stop-history"
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 120s "$RUNNER_TEMP/stop-history" | tee "$RUNNER_TEMP/history.log"
+          grep -Fx 'STOP_CAS_HISTORY_CONTROLS rejected=5 accepted=1' "$RUNNER_TEMP/history.log"
+          grep -E '^STOP_CAS_HISTORY_PASS rounds=192 operations=2304 ' "$RUNNER_TEMP/history.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
