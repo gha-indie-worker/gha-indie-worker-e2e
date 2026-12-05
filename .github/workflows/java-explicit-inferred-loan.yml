@@ -24,7 +24,7 @@ jobs:
           test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
           test "$(git -C source write-tree)" = "$SOURCE_TREE"
           git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
-      - uses: actions/setup-java@ddc0b1f7a99b9c3b6b7e0d7e0f7a72f0b02acabc
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
           java-version: '25'
