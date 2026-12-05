@@ -1,0 +1,122 @@
+name: Atto final merged fixed backing and induction qualification
+on:
+  push:
+    branches: ['ci/atto-final-fixed-backing-dec05']
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Execute exact merged public source gate
+        env:
+          EXPECTED_HEAD: c13156183135637a0fe45a4fd1646af750e7322e
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi-pool-scoped-backing-v1.mjs')" = 2567fecb816b109478d592fd42766fd67f017cb4
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object 'tests/multi-pool-backing-history-v1.mjs')" = 0dfd9524a2afc9afd26944561f25db0568ed522d
+          test "$(git hash-object 'tests/multi-pool-backing-mutations-v1.mjs')" = c023ee378bedac374563ac96e6d8ecdd5c9208cd
+          timeout 120 node tests/multi-pool-backing-history-v1.mjs > "$RUNNER_TEMP/history"
+          cat "$RUNNER_TEMP/history"
+          node --input-type=module - "$RUNNER_TEMP/history" <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const rows=fs.readFileSync(process.argv[2],'utf8').trim().split('\n').map(JSON.parse);
+          assert.equal(rows.length,2);assert.equal(rows[0].mode,'array-buffer');assert.equal(rows[1].mode,'linear-memory');
+          assert.deepEqual({...rows[0],mode:rows[1].mode},rows[1]);
+          for(const r of rows){assert.equal(r.operations,65536);assert.equal(r.closed,32);assert(r.admitted>1000&&r.released>1000&&r.checkedBytes>10000);}
+          JS
+          timeout 240 node tests/multi-pool-backing-mutations-v1.mjs | tee "$RUNNER_TEMP/mutations"
+          grep -Fx 'BANK_HISTORY_MUTATION_PASS mutations=3' "$RUNNER_TEMP/mutations"
+
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Execute exact merged public source gate
+        env:
+          EXPECTED_HEAD: 547bd61c03113feee49a50d96855f02ede20ea33
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi-pool-scoped-backing-v1.mjs')" = 2567fecb816b109478d592fd42766fd67f017cb4
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object 'tests/multi-pool-backing-history-v1.mjs')" = 0dfd9524a2afc9afd26944561f25db0568ed522d
+          test "$(git hash-object 'tests/multi-pool-backing-mutations-v1.mjs')" = c023ee378bedac374563ac96e6d8ecdd5c9208cd
+          timeout 120 node tests/multi-pool-backing-history-v1.mjs > "$RUNNER_TEMP/history"
+          cat "$RUNNER_TEMP/history"
+          node --input-type=module - "$RUNNER_TEMP/history" <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const rows=fs.readFileSync(process.argv[2],'utf8').trim().split('\n').map(JSON.parse);
+          assert.equal(rows.length,2);assert.equal(rows[0].mode,'array-buffer');assert.equal(rows[1].mode,'linear-memory');
+          assert.deepEqual({...rows[0],mode:rows[1].mode},rows[1]);
+          for(const r of rows){assert.equal(r.operations,65536);assert.equal(r.closed,32);assert(r.admitted>1000&&r.released>1000&&r.checkedBytes>10000);}
+          JS
+          timeout 240 node tests/multi-pool-backing-mutations-v1.mjs | tee "$RUNNER_TEMP/mutations"
+          grep -Fx 'BANK_HISTORY_MUTATION_PASS mutations=3' "$RUNNER_TEMP/mutations"
+
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Execute exact merged public source gate
+        env:
+          EXPECTED_HEAD: 0f00fb54075b165c26df5a6da8b958399965f46b
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/FixedBackingReuseInduction.smt2)" = a936f99c4d4c62394f7ae6851083b9493c78cf4a
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/FixedBackingReuseInduction.smt2','utf8');
+          function run(input){
+            const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+            assert.equal(r.status,0);assert.equal(r.stderr,'');
+            const o=r.stdout.trim().split(/\r?\n/);
+            assert.equal(o.length,16);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(11).fill('unsat'),...Array(5).fill('sat')]);
+          const mutants=[
+            ['(ite release 0 (ite (and write (= off q)) value b0))','(ite release b0 (ite (and write (= off q)) value b0))',2],
+            ['(and active (= token gen))','(and active true)',4],
+            ['(not closed) (not active)','true (not active)',5],
+            ['(< gen M) (<= (+ peer n) cap)','true (<= (+ peer n) cap)',6],
+            ['(<= 0 off) (< off len)','(<= 0 off) true',7],
+            ['(<= (+ peer n) cap)','true',0],
+            ['(ite (= slot 1) (ite release 0 (ite (and write (= off q)) value b1)) b1)','(ite release 0 (ite (and write (= off q)) value b1))',3]
+          ];
+          for(const [from,to,i] of mutants){assert(s.includes(from));assert.equal(run(s.replace(from,to))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('FIXED_BACKING_INDUCTION_PASS unsat=11 sat=5 mutations=7');
+          JS
+
