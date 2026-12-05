@@ -1,0 +1,38 @@
+name: LLVM current native cancellation host refinement
+on:
+  pull_request:
+    paths: ['llvm-cancel-current/**','.github/workflows/llvm-cancel-current-20261205.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cxx: [g++, clang++]
+        opt: [O1, O2]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Actual host cancellation suite
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          CXX: ${{ matrix.cxx }}
+          OPT: ${{ matrix.opt }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          test "$(git hash-object llvm-cancel-current/src/main/cpp/oreslang/runtime/TaskCancellation.hpp)" = b0e3e51d081e7c476f8f62bc665ac342e60768aa
+          test "$(git hash-object llvm-cancel-current/tests/native_task_cancellation_test.cpp)" = 047cc419ab3aef0ce4c503b3936a0570e4e31294
+          cd llvm-cancel-current
+          "$CXX" --version
+          "$CXX" -std=c++20 "-$OPT" -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -UNDEBUG -I src/main/cpp tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/native-cancel"
+          timeout 180s "$RUNNER_TEMP/native-cancel"
+          echo "ACTUAL_NATIVE_CANCELLATION_SUITE_PASS $CXX $OPT"
+          test -z "$(git status --porcelain --untracked-files=all)"
