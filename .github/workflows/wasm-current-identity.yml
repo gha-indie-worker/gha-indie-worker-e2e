@@ -1,0 +1,32 @@
+name: Exact current Wasm identity refinement
+on:
+  push:
+    branches: ['ci/wasm-699-current-identity-20261205']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact public checkout and run full identity gate
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git 2e29a5c760de035175c159a2e8a3a4f0c5f44815
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 2e29a5c760de035175c159a2e8a3a4f0c5f44815
+          test "$(git hash-object .github/workflows/pinned-continuation-identity-refinement.yml)" = dbe99414722f0b013e9497219d43afd22930f121
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "2e29a5c760de035175c159a2e8a3a4f0c5f44815"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          node tests/pinned-continuation-identity-refinement.mjs | tee "$RUNNER_TEMP/identity.log"
+          grep -F 'WASM_PINNED_IDENTITY_PASS ' "$RUNNER_TEMP/identity.log"
+          node tests/pinned-continuation-lifecycle-product.mjs
+          node --test tests/pinned-continuation-gate.test.mjs tests/pinned-continuation-terminal-loan-fence-20261105.test.mjs
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
