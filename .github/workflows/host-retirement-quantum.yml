@@ -1,0 +1,139 @@
+name: Host retirement quantum and moved guest qualification
+on:
+  push:
+    branches: [ci/atto-host-retirement-quantum-move-20261205]
+    paths: ['.github/workflows/host-retirement-quantum.yml']
+permissions:
+  contents: read
+jobs:
+  progress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public checkout and test execution
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git 0bc2ac9858b19ef232e5b6b4bcb0f9d54eb85cc3
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 0bc2ac9858b19ef232e5b6b4bcb0f9d54eb85cc3
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/multicore-host-progress-v1/verify-host.mjs)" = 497393c6ae4bf141c995b6d9d9d3f303205e5cfa
+          node formal/multicore-host-progress-v1/verify-host.mjs
+          git diff --exit-code HEAD --
+  simulation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public checkout and test execution
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git ce6e1dca192e64fa5f8052fe5bcdbb47598e6054
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = ce6e1dca192e64fa5f8052fe5bcdbb47598e6054
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/shared_simulation_phase_reference.py)" = aa75883cacd98d753ffa22acd3c818bde729abcd
+          test "$(git hash-object formal/shared_simulation_interval_u64.smt2)" = 79379d407f22279fcb7d28eaeb15dc1270efabcd
+          python3 -I formal/shared_simulation_phase_reference.py
+          python3 -I -O formal/shared_simulation_phase_reference.py
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -smt2 formal/shared_simulation_interval_u64.smt2 | tee "$RUNNER_TEMP/proof"
+          diff -u <(printf '%s\n' unsat unsat sat sat) "$RUNNER_TEMP/proof"
+          git diff --exit-code HEAD --
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public checkout and test execution
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.wasm.git d9149507c780688e2aae92be0425b3522f99f9df
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = d9149507c780688e2aae92be0425b3522f99f9df
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/pinned-continuation-gate.mjs)" = 08c6c4a940c9c0fae8c996c4597c86003f49d4c0
+          test "$(git hash-object tests/pinned-continuation-retirement-orders.test.mjs)" = bbd04d399236b4f52b755a6b615c89faf35b204f
+          node --test tests/pinned-continuation-retirement-orders.test.mjs
+          node --jitless --test tests/pinned-continuation-retirement-orders.test.mjs
+          git diff --exit-code HEAD --
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public checkout and test execution
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git fc84b174cf3b5873063d2b35b90f370790b6d451
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = fc84b174cf3b5873063d2b35b90f370790b6d451
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/actor-generation-fence.mjs)" = 13a75affc510f269c46dcfadf4215ff70885e629
+          test "$(git hash-object tests/actor-generation-lifecycle-exhaustive.test.mjs)" = 555e3d54a232c6d11551aac4bfd710bcecf1f331
+          node --test tests/actor-generation-lifecycle-exhaustive.test.mjs
+          node --jitless --test tests/actor-generation-lifecycle-exhaustive.test.mjs
+          git diff --exit-code HEAD --
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public checkout and test execution
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.llvm.git 654cc0ebefcd936876ffbc8755ad340b832e7ab1
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 654cc0ebefcd936876ffbc8755ad340b832e7ab1
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object tests/quantum-trace-v1/verify.mjs)" = 8b99d991467b5e10bcb1d0af9b4d44185c7125f9
+          g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -Isrc/main/cpp/oreslang/runtime tests/quantum-trace-v1/driver.cpp -o "$RUNNER_TEMP/driver"
+          node tests/quantum-trace-v1/verify.mjs "$RUNNER_TEMP/driver"
+          git diff --exit-code HEAD --
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public checkout and test execution
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git 7a79b9de1e5eebbd11e567bd31675c0042cae2a1
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 7a79b9de1e5eebbd11e567bd31675c0042cae2a1
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object tests/quantum-trace-v1/verify.mjs)" = 8b99d991467b5e10bcb1d0af9b4d44185c7125f9
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/classes"
+          javac -Xlint:all -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/oreslang/runtime/SourceCooperationQuantum.java tests/quantum-trace-v1/Driver.java
+          node tests/quantum-trace-v1/verify.mjs java -cp "$RUNNER_TEMP/classes" Driver
+          git diff --exit-code HEAD --
+  move:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public checkout and test execution
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git 4e245e279d797d5e0ce88acf4ec82311f8902aa1
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 4e245e279d797d5e0ce88acf4ec82311f8902aa1
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          git init "$RUNNER_TEMP/compiler"
+          git -C "$RUNNER_TEMP/compiler" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git dbc4ad60c6ac6e3a59e2c75684904498e06f3df6
+          git -C "$RUNNER_TEMP/compiler" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/compiler" rev-parse HEAD)" = dbc4ad60c6ac6e3a59e2c75684904498e06f3df6
+          (cd "$RUNNER_TEMP/compiler"; cargo build --locked --bin attoc)
+          node fixtures/checked-new-partial-v1/run.mjs "$RUNNER_TEMP/compiler/target/debug/attoc"
+          git diff --exit-code HEAD --
