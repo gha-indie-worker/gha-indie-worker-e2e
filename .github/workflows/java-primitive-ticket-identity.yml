@@ -18,8 +18,8 @@ jobs:
             tree: 'c4bf5688feb4b5403967c76171470aaaba4cb14e'
             production_blob: '065822b3b3b04a767e58105546bbd896115d7f3c'
           - mode: candidate
-            head: '57486e5a0d2e415a918331ba65dbb3df49a51656'
-            tree: '8bbe0f98c61c66543d1ff734b66fa8f511285118'
+            head: 'f59b8607749962002fe954598fad00cfed16b109'
+            tree: '2dcd622a43a01037ba46b74c02ffa1e24078f520'
             production_blob: 'd11dea913796316ac714edf9bb1c8da7576e83da'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -48,8 +48,8 @@ jobs:
       - name: Inject exact candidate regression into the pre-fix baseline
         if: matrix.mode == 'baseline'
         env:
-          CANDIDATE_HEAD: '57486e5a0d2e415a918331ba65dbb3df49a51656'
-          EXPECTED_TEST_BLOB: 'c65e47d525490b7011cc0d41fbb51b087c868df3'
+          CANDIDATE_HEAD: 'f59b8607749962002fe954598fad00cfed16b109'
+          EXPECTED_TEST_BLOB: 'ebbf865a1cc4f2c0e6fb275de0d9710954f9524b'
         run: |
           set -euo pipefail
           git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git "$CANDIDATE_HEAD"
