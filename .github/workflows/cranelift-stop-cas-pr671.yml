@@ -1,0 +1,47 @@
+name: Exact public Cranelift PR 671 STOP CAS history
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cranelift-stop-cas-pr671.yml'
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [g++, clang++]
+        mode: [optimized, sanitized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Fetch exact public Cranelift PR 671 commit without credentials
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init cranelift
+          git -C cranelift -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git fd6e65c6d2463c5ac6b81d4596d09ae69df42660
+          git -C cranelift checkout --detach FETCH_HEAD
+          test "$(git -C cranelift rev-parse HEAD)" = fd6e65c6d2463c5ac6b81d4596d09ae69df42660
+          test "$(git -C cranelift hash-object verification/stop-receipt-reclaim-cas.cpp)" = 137f2ade24184772a854c36d353932c502726c32
+          test "$(git -C cranelift hash-object verification/stop-receipt-cas-linearizability.cpp)" = ccf1318a93e060282041534c82bdede43d64bd2b
+          test "$(git -C cranelift hash-object formal/StopReceiptCASLinearizability.md)" = eafd23429ebe020c020853bc4e70280bfd3ccfe7
+          test -z "$(git -C cranelift status --porcelain --untracked-files=all)"
+      - name: Run exact Cranelift checker on GCC and Clang
+        working-directory: cranelift
+        env:
+          CC: ${{ matrix.cc }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          flags=(-std=c++17 -pthread -O2 -Wall -Wextra -Werror)
+          if [ "$MODE" = sanitized ]; then flags=(-std=c++17 -pthread -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all); fi
+          "$CC" "${flags[@]}" verification/stop-receipt-cas-linearizability.cpp -o "$RUNNER_TEMP/history"
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 120s "$RUNNER_TEMP/history" | tee "$RUNNER_TEMP/history.log"
+          grep -Fx 'STOP_CAS_HISTORY_CONTROLS rejected=5 accepted=1' "$RUNNER_TEMP/history.log"
+          grep -E '^STOP_CAS_HISTORY_PASS rounds=192 operations=2304 ' "$RUNNER_TEMP/history.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
