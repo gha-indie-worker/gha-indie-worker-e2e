@@ -1,0 +1,39 @@
+name: Actual continuation physical backing
+on:
+  pull_request:
+    paths: ['verification/multi-pool-actual-refinement-v1/continuation_physical_backing.cpp', 'src/main/cpp/oreslang/runtime/**', '.github/workflows/continuation-physical-backing.yml']
+permissions:
+  contents: read
+jobs:
+  composition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {cxx: 'g++', opt: '2'}
+          - {cxx: 'clang++', opt: '1'}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Actual backing release barrier
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          CXX: ${{ matrix.cxx }}
+          OPT: ${{ matrix.opt }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/multi-pool-actual-refinement-v1/continuation_physical_backing.cpp)" = 7b6231ccd3962827ed52b778039430b0e3868e22
+          test "$(git hash-object src/main/cpp/oreslang/runtime/NativeSelectContinuationFence.hpp)" = bcebf672c7c7c1bdc2a9dff5b96b51179c7f0ec5
+          test "$(git hash-object src/main/cpp/oreslang/runtime/MultiPoolScopedAllocationV1.hpp)" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp)" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          "$CXX" -std=c++20 -O"$OPT" -g -Wall -Wextra -Werror -pthread -UNDEBUG -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I src/main/cpp/oreslang/runtime verification/multi-pool-actual-refinement-v1/continuation_physical_backing.cpp -o "$RUNNER_TEMP/composition"
+          timeout 60s "$RUNNER_TEMP/composition" | tee "$RUNNER_TEMP/receipt"
+          echo 'CONTINUATION_PHYSICAL_BACKING_PASS running=64 queued=64 rollback=128' | diff - "$RUNNER_TEMP/receipt"
+          test -z "$(git status --porcelain --untracked-files=all)"
