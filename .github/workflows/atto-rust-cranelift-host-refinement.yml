@@ -21,20 +21,48 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - name: Compile exact mirrored Rust stdio source
+      - name: Execute exact mirrored Rust stdio source and three production mutations
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           OPT: ${{ matrix.opt }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          test "$(git hash-object mirrors/atto-source.rs/src/buffered_stdio.rs)" = f77b37488dc529634e557883994fde828fdab989
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object mirrors/atto-source.rs/src/buffered_stdio.rs)" = "419ddc706de6a9b3dddebc2c7d674cfb416d4e11"
           rustc --version
           flags=()
           if [ "$OPT" = optimized ]; then flags=(-O); fi
-          rustc --edition=2024 -D warnings -C overflow-checks=yes --test "${flags[@]}" mirrors/atto-source.rs/src/buffered_stdio.rs -o "$RUNNER_TEMP/rs-tests"
+          rustc --edition=2021 --test -D warnings -C overflow-checks=yes "${flags[@]}" mirrors/atto-source.rs/src/buffered_stdio.rs -o "$RUNNER_TEMP/rs-tests"
           timeout 180s "$RUNNER_TEMP/rs-tests" --nocapture | tee "$RUNNER_TEMP/rs.log"
-          grep -E '^test result: ok\. 15 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/rs.log"
+          test "$(grep -Fc 'test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' "$RUNNER_TEMP/rs.log")" = 1
+          mutation() {
+            local name="$1" old="$2" new="$3" test_name="$4" dir rc
+            dir=$(mktemp -d "$RUNNER_TEMP/stdio-mutant.XXXXXX")
+            node --input-type=commonjs - mirrors/atto-source.rs/src/buffered_stdio.rs "$dir/mutant.rs" "$old" "$new" <<'JS'
+          const fs = require('node:fs');
+          const [src,dst,old,replacement] = process.argv.slice(2);
+          const text = fs.readFileSync(src,'utf8');
+          if (old === replacement || text.split(old).length !== 2) throw Error('nonunique mutation');
+          fs.writeFileSync(dst,text.replace(old,()=>replacement));
+          JS
+            rustc --edition=2021 --test -D warnings -C overflow-checks=yes "${flags[@]}" "$dir/mutant.rs" -o "$dir/mutant"
+            set +e
+            timeout 60s "$dir/mutant" --exact "$test_name" --nocapture > "$dir/test.log" 2>&1
+            rc=$?
+            set -e
+            test "$rc" = 101
+            grep -F "test $test_name ... FAILED" "$dir/test.log"
+            grep -F 'assertion `left == right` failed' "$dir/test.log"
+            grep -F 'test result: FAILED. 0 passed; 1 failed; 0 ignored;' "$dir/test.log"
+            echo "ACTUAL_MUTANT_DETECTED $name"
+          }
+          mutation generation_bypass 'if ticket.owner != owner { return Err(Error::Stale); }' 'if ticket.owner.execution != owner.execution { return Err(Error::Stale); }' 'tests::fifo_capacity_cancel_and_exact_generation'
+          mutation receipt_budget_bypass 'self.pending.len() + self.ready.len() >= self.max_waiters' 'self.pending.len() >= self.max_waiters' 'tests::ready_receipts_and_waiting_share_budget'
+          mutation id_wrap 'self.next = self.next.checked_add(1).ok_or(Error::Exhausted)?;' 'self.next = self.next.wrapping_add(1);' 'immediate_boundary_refinement::pressure_defers_id_exhaustion_until_owned_admission'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          echo "RUST_ACTUAL_REFINEMENT_PASS MODE=$OPT"
   cranelift:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
