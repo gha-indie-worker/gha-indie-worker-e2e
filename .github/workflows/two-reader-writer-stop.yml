@@ -1,0 +1,60 @@
+name: Two reader writer STOP induction SMT
+on:
+  pull_request:
+    paths: ['formal/TwoReaderWriterStopV1.smt2', '.github/workflows/two-reader-writer-stop.yml']
+  push:
+    branches: [main]
+    paths: ['formal/TwoReaderWriterStopV1.smt2', '.github/workflows/two-reader-writer-stop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute induction and obligation-specific mutations
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object 'formal/TwoReaderWriterStopV1.smt2')" = '536b7d22d325ed1a27324da63455794d807d726f'
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const proof=fs.readFileSync('formal/TwoReaderWriterStopV1.smt2','utf8');
+          function run(input){
+            const p=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:30000,maxBuffer:65536});
+            assert.equal(p.status,0,p.stdout+p.stderr);assert.equal(p.stderr,'');
+            const r=p.stdout.trim().split(/\r?\n/);
+            assert.equal(r.length,18);assert(r.every(x=>x==='sat'||x==='unsat'));
+            return r;
+          }
+          assert.deepEqual(run(proof),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          const controls=[
+            ['(= rw 1) (= na 0) (= nb 0)','(= rw 1) (= na 0) true',3],
+            ['(= rl 1) (= nw 0)','(= rl 1) true',4],
+            ['(and stop (distinct p 3))','stop',5],
+            ['(= op 4) auth (not closed)','(= op 4) auth true',6],
+            ['(= op 1) auth (<= 1 current 2)','(= op 1) auth (<= 1 current 3)',7],
+            ['(= op 2) auth (= current 3)','(= op 2) true (= current 3)',8],
+            ['(= rw 1) (= na 0) (= nb 0)','(= rw 1) true (= nb 0)',9],
+            ['(ite (or cancel finish) 0 p)','(ite cancel 0 p)',10],
+            ['(and stop (distinct p 3))','(and stop (= p 1))',11]
+          ];
+          for(const [old,replacement,n] of controls){
+            assert.equal(proof.split(old).length,2);
+            assert.equal(run(proof.replace(old,replacement))[n-1],'sat');
+            console.log('MUTANT_DETECTED obligation='+n);
+          }
+          console.log('TWO_READER_WRITER_STOP_PASS unsat=12 sat=6 mutants=9');
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"
