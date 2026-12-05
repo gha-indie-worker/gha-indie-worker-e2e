@@ -1,0 +1,47 @@
+name: Atto in-flight allocation cancellation proof
+on:
+  push:
+    branches: ['ci/atto-inflight-cancel-induction-dec05-1345']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public immutable cancellation proof
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 5afba3eebf243807ec066eb7ac46c3dfb546859b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 5afba3eebf243807ec066eb7ac46c3dfb546859b
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/InFlightAllocationCancellation.smt2)" = f2e12ddf388ca6f1758b7588cceca38e9b66808b
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/InFlightAllocationCancellation.smt2','utf8');
+          function run(input){
+            const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+            assert.equal(r.status,0);assert.equal(r.stderr,'');
+            const o=r.stdout.trim().split(/\r?\n/);
+            assert.equal(o.length,18);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          const mutations=[
+            ['(not closed) (not published) (= op 0)','true (not published) (= op 0)',2],
+            ['(not closed) (not published) (= op 7)','true (not published) (= op 7)',3],
+            ['(= op 7) (= p0 3) (= p1 3)','(= op 7) (= p0 3) true',4],
+            ['(= op 9) (= p0 5) (= p1 5)','(= op 9) true (= p1 5)',8],
+            ['closed (not published) (= op 4)','closed true (= op 4)',6],
+            ['(= op 5) (= p 4)','(= op 5) true',7],
+            ['(and charged (not refund))','(and charged (not refund) (not cancel))',1]
+          ];
+          for(const [from,to,i] of mutations){assert(s.includes(from));assert.equal(run(s.replace(from,to))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('INFLIGHT_CANCELLATION_PROOF_PASS unsat=12 sat=6 mutations=7');
+          JS
