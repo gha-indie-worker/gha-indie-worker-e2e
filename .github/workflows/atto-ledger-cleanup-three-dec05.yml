@@ -1,0 +1,79 @@
+name: Actual ledger and cleanup qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-ledger-cleanup-three-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch exact public source and verify tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git b7cbe23f34532e7461621c312badb9495d9ff288
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = b7cbe23f34532e7461621c312badb9495d9ff288
+          test "$(git -C source write-tree)" = ea1837e9dd0ef53cefdfd464ddc5ca571776a3c9
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Execute material candidate tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          java -version
+          javac -Xlint:all -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java verification/ActorContinuationLedgerRefinement.java
+          java -cp "$RUNNER_TEMP/classes" dev.oreslang.runtime.ActorContinuationLedgerRefinement | tee "$RUNNER_TEMP/ledger.log"
+          grep -Ex 'JAVA_LEDGER_REFINEMENT_PASS histories=31104 operations=155520 admission_probes=62208 accepted=[1-9][0-9]* denied=[1-9][0-9]* failures=[1-9][0-9]* replays=[1-9][0-9]* release_races=2' "$RUNNER_TEMP/ledger.log"
+          git diff --exit-code HEAD --
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch exact public source and verify tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.wasm.git cb3b90613217285f8bb45440d1f4179b68bdb2c2
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = cb3b90613217285f8bb45440d1f4179b68bdb2c2
+          test "$(git -C source write-tree)" = eab4c707f49e540080fbd8ee5f4a0062295a2e48
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute material candidate tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          node tests/pinned-continuation-identity-refinement.mjs | tee "$RUNNER_TEMP/identity.log"
+          grep -F 'WASM_PINNED_IDENTITY_PASS ' "$RUNNER_TEMP/identity.log"
+          node tests/pinned-continuation-lifecycle-product.mjs
+          node --test tests/pinned-continuation-gate.test.mjs tests/pinned-continuation-terminal-loan-fence-20261105.test.mjs
+          git diff --exit-code HEAD --
+  rs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch exact public source and verify tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git 731c3b476ad09e1d8018c8480ff698bc46530f29
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 731c3b476ad09e1d8018c8480ff698bc46530f29
+          test "$(git -C source write-tree)" = 010e3a6e929612060e3618e3b511edf00eaa694a
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute material candidate tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo test --locked --test task_cleanup_interleavings -- --nocapture | tee "$RUNNER_TEMP/cleanup.log"
+          grep -Ex 'RUST_CLEANUP_INTERLEAVINGS_PASS histories=242 operations=1578 drops=[1-9][0-9]* completed=[1-9][0-9]*' "$RUNNER_TEMP/cleanup.log"
+          cargo test --locked --test task_abi_v1
+          git diff --exit-code HEAD --
