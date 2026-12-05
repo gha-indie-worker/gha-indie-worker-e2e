@@ -1,0 +1,106 @@
+name: Nine-backend STOP proof replay (public-source only)
+on:
+  pull_request:
+    paths: ['.github/workflows/stop-nine-backends.yml']
+  push:
+    branches: ['ci/stop-nine-backends-20261205']
+    paths: ['.github/workflows/stop-nine-backends.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: STOP proof ${{ matrix.backend }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - backend: 'java'
+            repository: 'atto-lang/atto-source.java'
+            head: 'b9227c0dde5db8f2fb1879fb734a1d05f4a0d577'
+            tree: '8bf72b4cdf1b70fa6c5e76fea17b3d9b87cf3ce9'
+          - backend: 'rust'
+            repository: 'atto-lang/atto-source.rs'
+            head: 'dbc4ad60c6ac6e3a59e2c75684904498e06f3df6'
+            tree: 'de004d37f90fb65e05d79c316d09998c6190263a'
+          - backend: 'llvm'
+            repository: 'atto-lang/atto-source.llvm'
+            head: '2d5e1fcb4e24c7938ea19946e8c6c7a4598eecef'
+            tree: 'c187c0c4fe0585a7abdd1244902d8ba1203e8c53'
+          - backend: 'forge'
+            repository: 'atto-lang/atto-source.forge'
+            head: '9cc9384ac42fe8482aec088ba5dfa2bba77cb836'
+            tree: '1aa36648e41224bfc5592cf83d7adada6bfafad1'
+          - backend: 'wasm'
+            repository: 'atto-lang/atto-source.wasm'
+            head: '893080081eea7474db5574d86c25775bf31278bd'
+            tree: '4c386fde8622b41a2a431c12ba8f2b3f4f7ff1fb'
+          - backend: 'dotnet'
+            repository: 'atto-lang/atto-source.net'
+            head: 'e5da4c4ea3ecd747b0f58b37a6581c80f47c4402'
+            tree: '3a076e7206a5cd553f3dc0c7246314f388bedc1a'
+          - backend: 'cranelift'
+            repository: 'atto-lang/atto-source.cranelift'
+            head: 'bd6c3b969645f3e75a29b4bebaa6fca51ef03eaa'
+            tree: 'd9c8ee69617e55699385d3e7aaf35b2446f4f5b4'
+          - backend: 'js'
+            repository: 'atto-lang/atto-source.js'
+            head: 'db9e1d53e8874ce03ff13ae3dc40db6a40fc99ad'
+            tree: '4a98c73854772c655fbe5d2455edba16ec40cb85'
+          - backend: 'hdl'
+            repository: 'atto-lang/atto-source.hdl'
+            head: '9f9e8752ba74e12b73e276d6401b3c994db1c852'
+            tree: '66e89e40454f232ebfb1d1d511c35522e3ed9f9f'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch exact public backend commit and verify its complete tree
+        env:
+          SOURCE_REPOSITORY: ${{ matrix.repository }}
+          SOURCE_HEAD: ${{ matrix.head }}
+          SOURCE_TREE: ${{ matrix.tree }}
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags "https://github.com/${SOURCE_REPOSITORY}.git" "${SOURCE_HEAD}"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "${SOURCE_HEAD}"
+          test "$(git -C source write-tree)" = "${SOURCE_TREE}"
+          test "$(git -C source hash-object formal/CarrierStopQuiescenceRank.smt2)" = '780a90fbeaf71d6d138df4c206ff361797d2989d'
+          test "$(git -C source hash-object verification/carrier_stop_rank_mutations.py)" = 'f631462c662ded1716e38664f7fa80cbb80d7ab5'
+          test "$(git -C source hash-object verification/bounded_stop.py)" = 'e295d419bd3f5064af0afca9f3f5d09fbf07d2ce'
+          git -C source log -1 --format="BACKEND=${BACKEND} SOURCE_HEAD_TREE %H %T"
+      - name: Install solver
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+      - name: Execute exact SMT obligations and mutation controls in normal and optimized Python
+        working-directory: source
+        env:
+          SOURCE_HEAD: ${{ matrix.head }}
+          SOURCE_TREE: ${{ matrix.tree }}
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          timeout 60s z3 -smt2 formal/CarrierStopQuiescenceRank.smt2 > "$RUNNER_TEMP/smt.log" 2> "$RUNNER_TEMP/smt.err"
+          test ! -s "$RUNNER_TEMP/smt.err"
+          { for i in {1..10}; do echo unsat; done; for i in {1..7}; do echo sat; done; } | diff - "$RUNNER_TEMP/smt.log"
+          for mode in normal optimized; do
+            if [[ "$mode" == normal ]]; then flags=(-I); else flags=(-I -O); fi
+            python3 "${flags[@]}" verification/carrier_stop_rank_mutations.py | tee "$RUNNER_TEMP/mutants-$mode"
+            grep -Fx 'STOP_RANK_MUTATION_PASS 10 UNSAT 7 SAT 13 MUTANTS' "$RUNNER_TEMP/mutants-$mode"
+            python3 "${flags[@]}" verification/bounded_stop.py | tee "$RUNNER_TEMP/census-$mode"
+            grep -F "{'states': 255826, 'transitions': 995310, 'returned-not-physical': 35716}" "$RUNNER_TEMP/census-$mode"
+            grep -Fx 'PASS: all 9 transition types covered' "$RUNNER_TEMP/census-$mode"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "${SOURCE_HEAD}"
+          test "$(git write-tree)" = "${SOURCE_TREE}"
+          echo "NINE_BACKEND_STOP_PROOF_PASS ${BACKEND}"
