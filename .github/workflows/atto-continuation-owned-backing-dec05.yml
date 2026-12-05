@@ -1,0 +1,115 @@
+name: Atto continuation owned backing
+on:
+  push:
+    branches: ['ci/atto-continuation-owned-backing-dec05']
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact public continuation backing qualification
+        env:
+          EXPECTED_HEAD: a6cd95ccfbcfcaa5e638623680fe65aed5cb8ad4
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/continuation-backing-v1.mjs')" = 69ce85103a12d884a4638384abfeebcf70c3036d
+          test "$(git hash-object 'tests/continuation-backing-v1.mjs')" = 3589a1302504cf99fb6e9f08133932bf7a1a8473
+          test "$(git hash-object 'src/multi-pool-scoped-backing-v1.mjs')" = 2567fecb816b109478d592fd42766fd67f017cb4
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          node tests/continuation-backing-v1.mjs | tee "$RUNNER_TEMP/result"
+          for mode in array-buffer linear-memory; do
+           grep -Fx "CONTINUATION_BACKING_PASS mode=$mode histories=256 async=256 borrow_pairs=256" "$RUNNER_TEMP/result"
+          done
+
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact public continuation backing qualification
+        env:
+          EXPECTED_HEAD: db86bdc1baa792c61e9d54313f71eb1a2b46197f
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/continuation-backing-v1.mjs')" = 69ce85103a12d884a4638384abfeebcf70c3036d
+          test "$(git hash-object 'tests/continuation-backing-v1.mjs')" = 3589a1302504cf99fb6e9f08133932bf7a1a8473
+          test "$(git hash-object 'src/multi-pool-scoped-backing-v1.mjs')" = 2567fecb816b109478d592fd42766fd67f017cb4
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          node tests/continuation-backing-v1.mjs | tee "$RUNNER_TEMP/result"
+          for mode in array-buffer linear-memory; do
+           grep -Fx "CONTINUATION_BACKING_PASS mode=$mode histories=256 async=256 borrow_pairs=256" "$RUNNER_TEMP/result"
+          done
+
+  rs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact public continuation backing qualification
+        env:
+          EXPECTED_HEAD: e6d85c77ee361f203ba6a279372e4dff2bd1712a
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/continuation_backing_v1.rs')" = dc95ec524d794727c8cf81215c370a03d9999a88
+          test "$(git hash-object 'verification/continuation_backing_v1.rs')" = 65eb472472ca1d4aa3c6b3e62f19b600afbec58f
+          test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          rustc --version
+          for opt in 0 3; do
+           rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_backing_v1.rs -o "$RUNNER_TEMP/driver-$opt"
+           timeout 90s "$RUNNER_TEMP/driver-$opt" | tee "$RUNNER_TEMP/result-$opt"
+           grep -Fx 'RUST_CONTINUATION_BACKING_PASS suspended=512 cancelled=512 borrow_pairs=256' "$RUNNER_TEMP/result-$opt"
+          done
+
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact public continuation backing qualification
+        env:
+          EXPECTED_HEAD: a0753c96ae0782de330a97e25a61a96539863718
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/continuation_backing_v1.rs')" = dc95ec524d794727c8cf81215c370a03d9999a88
+          test "$(git hash-object 'verification/continuation_backing_v1.rs')" = 65eb472472ca1d4aa3c6b3e62f19b600afbec58f
+          test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          rustc --version
+          for opt in 0 3; do
+           rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_backing_v1.rs -o "$RUNNER_TEMP/driver-$opt"
+           timeout 90s "$RUNNER_TEMP/driver-$opt" | tee "$RUNNER_TEMP/result-$opt"
+           grep -Fx 'RUST_CONTINUATION_BACKING_PASS suspended=512 cancelled=512 borrow_pairs=256' "$RUNNER_TEMP/result-$opt"
+          done
+
