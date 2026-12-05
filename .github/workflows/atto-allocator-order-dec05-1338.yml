@@ -1,0 +1,69 @@
+name: Atto actual allocator order and lifetime qualification
+on:
+  push:
+    branches: ['ci/atto-allocator-order-dec05-1338']
+permissions:
+  contents: read
+jobs:
+  rs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public allocator and borrow lifetime tests
+        env:
+          EXPECTED_HEAD: 2ad82b5e641fa35e5634a56ff812706bb8129e5b
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object 'verification/multi_pool_allocator_order.rs')" = d29ec3b3207e1d8720275e52df1e3506913e8db8
+          test "$(git hash-object 'verification/multi_pool_scope_escape_compile_fail.rs')" = abaae9cc80a5aa71f24f7f6364ef827b8e0e3a9a
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/multi_pool_allocator_order.rs -o "$RUNNER_TEMP/order-$opt"
+            timeout 90 "$RUNNER_TEMP/order-$opt" --nocapture | tee "$RUNNER_TEMP/order-$opt.out"
+            grep -F 'ALLOCATOR_ORDER_PASS cases=756 success=432 rollback=324 observed_frees=810' "$RUNNER_TEMP/order-$opt.out"
+            grep -F '9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/order-$opt.out"
+          done
+          if rustc --edition=2021 verification/multi_pool_scope_escape_compile_fail.rs -o "$RUNNER_TEMP/escape" > "$RUNNER_TEMP/escape.log" 2>&1; then exit 1; fi
+          grep -F 'error[E0597]' "$RUNNER_TEMP/escape.log"
+          echo SCOPED_BORROW_ESCAPE_REJECTED
+
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public allocator and borrow lifetime tests
+        env:
+          EXPECTED_HEAD: 1d87c9b47329d2a10f7dc168e91405dcc302bba9
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object 'verification/multi_pool_allocator_order.rs')" = d29ec3b3207e1d8720275e52df1e3506913e8db8
+          test "$(git hash-object 'verification/multi_pool_scope_escape_compile_fail.rs')" = abaae9cc80a5aa71f24f7f6364ef827b8e0e3a9a
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/multi_pool_allocator_order.rs -o "$RUNNER_TEMP/order-$opt"
+            timeout 90 "$RUNNER_TEMP/order-$opt" --nocapture | tee "$RUNNER_TEMP/order-$opt.out"
+            grep -F 'ALLOCATOR_ORDER_PASS cases=756 success=432 rollback=324 observed_frees=810' "$RUNNER_TEMP/order-$opt.out"
+            grep -F '9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/order-$opt.out"
+          done
+          if rustc --edition=2021 verification/multi_pool_scope_escape_compile_fail.rs -o "$RUNNER_TEMP/escape" > "$RUNNER_TEMP/escape.log" 2>&1; then exit 1; fi
+          grep -F 'error[E0597]' "$RUNNER_TEMP/escape.log"
+          echo SCOPED_BORROW_ESCAPE_REJECTED
+
