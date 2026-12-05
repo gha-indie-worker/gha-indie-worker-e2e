@@ -1,0 +1,44 @@
+name: Atto exact public escape seed and summary
+on:
+  push:
+    branches: [ci/atto-escape-seed-1449-20261205]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Fetch public compiler without credentials and verify exact tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git 3c1f8d2a2cb84e3913b1578694c60e9cf01d263a
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = "3c1f8d2a2cb84e3913b1578694c60e9cf01d263a"
+          test "$(git -C compiler rev-parse HEAD^{tree})" = "e9ff7b2525c91f1b2dd6bd52311ce1805e35360d"
+          git -C compiler status --porcelain
+          rustc -Vv
+          cargo -V
+      - name: Checked-new evidence and existing allocation census
+        working-directory: compiler
+        run: cargo test --locked --test escape_new_site_seed --test allocation_census
+      - name: Optimized evidence replay
+        working-directory: compiler
+        run: cargo test --locked --release --test escape_new_site_seed
+  summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact public spec and replay independent oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init spec
+          git -C spec fetch --depth=1 https://github.com/atto-lang/atto-spec.git 520147561a0517df55a879c41ce6ea13be1bee80
+          git -C spec checkout --detach FETCH_HEAD
+          test "$(git -C spec rev-parse HEAD)" = "520147561a0517df55a879c41ce6ea13be1bee80"
+          test "$(git -C spec rev-parse HEAD^{tree})" = "e501f8eaf3e0176f63d41f3e0578ae9d96e3d2fd"
+          node --version
+          node spec/formal/escape-summary-projection-reference-v1.mjs
