@@ -1,0 +1,73 @@
+name: Actual buffered-stdio-actual-refinement
+on:
+  pull_request:
+    paths:
+      - 'src/buffered_stdio.rs'
+      - '.github/workflows/buffered-stdio-actual-refinement.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/buffered_stdio.rs'
+      - '.github/workflows/buffered-stdio-actual-refinement.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [debug, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute actual Rust host refinement
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/buffered_stdio.rs)" = "$(git rev-parse HEAD:src/buffered_stdio.rs)"
+          rustc --version
+          flags=()
+          if test "$MODE" = optimized; then flags+=(-O); else test "$MODE" = debug; fi
+          rustc --edition=2021 --test -D warnings -C overflow-checks=yes "${flags[@]}" src/buffered_stdio.rs -o "$RUNNER_TEMP/actual-refinement"
+          timeout 180s "$RUNNER_TEMP/actual-refinement" --nocapture | tee "$RUNNER_TEMP/actual-refinement.log"
+          test "$(grep -Fc 'test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' "$RUNNER_TEMP/actual-refinement.log")" = 1
+          # Compile isolated mutated production source; only the intended assertion failure qualifies.
+          mutation() {
+            local name="$1" old="$2" new="$3" test_name="$4" dir
+            dir=$(mktemp -d "$RUNNER_TEMP/stdio-mutant.XXXXXX")
+            node --input-type=commonjs - src/buffered_stdio.rs "$dir/mutant.rs" "$old" "$new" <<'JS'
+          const fs = require('node:fs');
+          const [src,dst,old,replacement] = process.argv.slice(2);
+          const text = fs.readFileSync(src,'utf8');
+          if (old === replacement || text.split(old).length !== 2) throw Error('nonunique mutation');
+          fs.writeFileSync(dst,text.replace(old,()=>replacement));
+          JS
+            rustc --edition=2021 --test -D warnings -C overflow-checks=yes "${flags[@]}" "$dir/mutant.rs" -o "$dir/mutant"
+            set +e
+            timeout 60s "$dir/mutant" --exact "$test_name" --nocapture > "$dir/test.log" 2>&1
+            rc=$?
+            set -e
+            cat "$dir/test.log"
+            test "$rc" = 101
+            grep -F "test $test_name ... FAILED" "$dir/test.log"
+            grep -F 'assertion `left == right` failed' "$dir/test.log"
+            grep -F 'test result: FAILED. 0 passed; 1 failed; 0 ignored;' "$dir/test.log"
+            echo "ACTUAL_MUTANT_DETECTED $name"
+          }
+          mutation generation_bypass 'if ticket.owner != owner { return Err(Error::Stale); }' 'if ticket.owner.execution != owner.execution { return Err(Error::Stale); }' 'tests::fifo_capacity_cancel_and_exact_generation'
+          mutation receipt_budget_bypass 'self.pending.len() + self.ready.len() >= self.max_waiters' 'self.pending.len() >= self.max_waiters' 'tests::ready_receipts_and_waiting_share_budget'
+          mutation id_wrap 'self.next = self.next.checked_add(1).ok_or(Error::Exhausted)?;' 'self.next = self.next.wrapping_add(1);' 'immediate_boundary_refinement::pressure_defers_id_exhaustion_until_owned_admission'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          echo "ACTUAL_RUST_REFINEMENT_PASS MODE=$MODE"
