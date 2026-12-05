@@ -1,0 +1,33 @@
+name: Multi-pool physical reservation candidate
+on:
+  pull_request:
+    paths: ['src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp', 'verification/multi_pool_reservation_ledger_v1.cpp', '.github/workflows/multi-pool-ledger-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        opt: [0, 2]
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Compile and execute candidate with sanitizers
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          CXX: ${{ matrix.compiler }}
+          OPT: ${{ matrix.opt }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp)" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object verification/multi_pool_reservation_ledger_v1.cpp)" = bd9cc9ab6e094dddc4b13f1703190a65547950cf
+          "$CXX" -std=c++20 -O"$OPT" -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I src/main/cpp/oreslang/runtime verification/multi_pool_reservation_ledger_v1.cpp -o "$RUNNER_TEMP/multi-pool"
+          "$RUNNER_TEMP/multi-pool" | tee "$RUNNER_TEMP/receipt"
+          echo 'MULTI_POOL_LEDGER_PASS 128 concurrent rounds' | diff - "$RUNNER_TEMP/receipt"
