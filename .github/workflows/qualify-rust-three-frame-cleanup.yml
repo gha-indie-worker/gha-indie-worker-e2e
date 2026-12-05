@@ -1,0 +1,28 @@
+name: Exact public Rust compiler three-frame cleanup
+on:
+  pull_request:
+    paths: ['.github/workflows/qualify-rust-three-frame-cleanup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch entire public pinned compiler commit without credentials
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git 030f1dd1f76828e339e7ad9108b1a4c564a548b9
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '030f1dd1f76828e339e7ad9108b1a4c564a548b9'
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object tests/task_cleanup_three_frames.rs)" = '49817c81dc1644904545afbcf9af1894f2bf1c77'
+          test "$(git hash-object .github/workflows/task-cleanup-three-frames.yml)" = '91c59e8eddf0aca7d9a74c07abd92f6153e960e7'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          cargo test --locked --test task_cleanup_three_frames -- --nocapture | tee "$RUNNER_TEMP/receipt"
+          grep -Fx 'THREE_FRAME_CLEANUP_PASS histories=18162 operations=153042 reuses=54486 stale=16' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
