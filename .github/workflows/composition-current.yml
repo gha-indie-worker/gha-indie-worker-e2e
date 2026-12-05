@@ -1,0 +1,229 @@
+name: Exact public continuation composition and current lifetime gates
+on:
+  push:
+    branches: ['ci/composition-and-current-lifetime-20261205']
+permissions:
+  contents: read
+jobs:
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Verify exact public source and execute candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git dbf7b019da8a7e524d000500fa90f637175cfd04
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = dbf7b019da8a7e524d000500fa90f637175cfd04
+          test "$(git hash-object .github/workflows/continuation-pool-composition.yml)" = e12085890e26c9a6ac7a1142c2869f201e0dac3d
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "dbf7b019da8a7e524d000500fa90f637175cfd04"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for profile in gcc clang sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; clang) cxx=clang++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 "${flags[@]}" -pthread -Wall -Wextra -Wpedantic -Werror -Isrc/main/cpp -Isrc/main/cpp/oreslang/runtime verification/continuation_pool_composition.cpp -o "$RUNNER_TEMP/composition"
+            "$RUNNER_TEMP/composition" | tee "$RUNNER_TEMP/$profile"
+            grep -Ex 'NATIVE_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=[1-9][0-9]* refunds=[1-9][0-9]* quarantines=[1-9][0-9]*' "$RUNNER_TEMP/$profile"
+          done
+          diff -u "$RUNNER_TEMP/gcc" "$RUNNER_TEMP/clang"
+          diff -u "$RUNNER_TEMP/gcc" "$RUNNER_TEMP/sanitize"
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Verify exact public source and execute candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.forge.git c92f4a11b139f2b7bd56874df66f090e6fbce81d
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = c92f4a11b139f2b7bd56874df66f090e6fbce81d
+          test "$(git hash-object .github/workflows/continuation-pool-composition.yml)" = f07cfa670b0df28a0eee6415ac08348bada1a325
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c92f4a11b139f2b7bd56874df66f090e6fbce81d"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for profile in gcc clang sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; clang) cxx=clang++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 "${flags[@]}" -pthread -Wall -Wextra -Wpedantic -Werror -Ishared -Iruntime verification/continuation_pool_composition.cpp -o "$RUNNER_TEMP/composition"
+            "$RUNNER_TEMP/composition" | tee "$RUNNER_TEMP/$profile"
+            grep -Ex 'NATIVE_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=[1-9][0-9]* refunds=[1-9][0-9]* quarantines=[1-9][0-9]*' "$RUNNER_TEMP/$profile"
+          done
+          diff -u "$RUNNER_TEMP/gcc" "$RUNNER_TEMP/clang"
+          diff -u "$RUNNER_TEMP/gcc" "$RUNNER_TEMP/sanitize"
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  net_composition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Verify exact public source and execute candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git f06de078531bcfa9087567d1f17edc93a3615113
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = f06de078531bcfa9087567d1f17edc93a3615113
+          test "$(git hash-object .github/workflows/continuation-pool-composition.yml)" = 4a30f2ba1c011b381c7c299cf922322f51666705
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f06de078531bcfa9087567d1f17edc93a3615113"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          dotnet run --project verification/ContinuationPoolComposition/ContinuationPoolComposition.csproj -c Release | tee "$RUNNER_TEMP/receipt"
+          grep -Ex 'MANAGED_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=[1-9][0-9]* refunds=[1-9][0-9]* quarantines=[1-9][0-9]*' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Verify exact public source and execute candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git 5a1c9336a4a44f1b3e0f367b1d4d5be980ba38fc
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 5a1c9336a4a44f1b3e0f367b1d4d5be980ba38fc
+          test "$(git hash-object .github/workflows/continuation-pool-composition.yml)" = 9f0efcc3ff5c0f66b71165424429bb8a8ae7b677
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "5a1c9336a4a44f1b3e0f367b1d4d5be980ba38fc"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_pool_composition.rs -o "$RUNNER_TEMP/composition"
+            "$RUNNER_TEMP/composition" | tee "$RUNNER_TEMP/opt-$opt"
+            grep -Ex 'RUST_HOST_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=[1-9][0-9]* refunds=[1-9][0-9]* quarantines=[1-9][0-9]*' "$RUNNER_TEMP/opt-$opt"
+          done
+          diff -u "$RUNNER_TEMP/opt-0" "$RUNNER_TEMP/opt-3"
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  wake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Verify exact public source and execute candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git cd8179835cf56c7d102b54f1e05f6460b3efabe5
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = cd8179835cf56c7d102b54f1e05f6460b3efabe5
+          test "$(git hash-object .github/workflows/left-right-wake-model.yml)" = 40a8770353e4a9a35e6bc6b58c353a57091fad52
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "cd8179835cf56c7d102b54f1e05f6460b3efabe5"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/left_right_writer_wake_model.mjs)" = df3c8238823ed3a2cd3a4686f9226faad6a153e9
+          timeout 60 node formal/left_right_writer_wake_model.mjs > "$RUNNER_TEMP/wake.json"
+          node --input-type=module - "$RUNNER_TEMP/wake.json" <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const r=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          assert.equal(r.length,7);
+          const keys=['N','rounds','states','edges','parks','wakes','completed'];
+          const expected=[[1,1,17,20,1,1,2],[2,1,56,83,4,4,4],[2,2,337,503,20,20,21],[3,2,1517,2711,94,94,60]];
+          for(let i=0;i<4;i++){assert.equal(r[i].mutant,'none');assert.equal(r[i].bad,undefined);assert.deepEqual(keys.map(k=>r[i][k]),expected[i]);}
+          for(const [i,m] of ['skip_recheck','drop_wake','ignore_pending'].entries()){
+            const x=r[i+4];assert.equal(x.mutant,m);
+            assert.equal(x.bad,'lost wake: physically retired reader, writer parked without notification');
+            assert.equal(x.trace[0],'initial');assert(x.trace.length>=4);
+            assert.equal(x.N,2);assert.equal(x.rounds,1);
+          }
+          console.log('LEFT_RIGHT_WAKE_REFERENCE_PASS profiles=4 states=1927 transitions=3317 mutants=3');
+          JS
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  rust_order:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Verify exact public source and execute candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git de827badf117326c1157bcab06a26330f0e1d68c
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = de827badf117326c1157bcab06a26330f0e1d68c
+          test "$(git hash-object .github/workflows/multi-pool-allocator-order.yml)" = 7ce0aa2dfca22014e83b1ac8397065a5d920eb81
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "de827badf117326c1157bcab06a26330f0e1d68c"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object 'verification/multi_pool_allocator_order.rs')" = d29ec3b3207e1d8720275e52df1e3506913e8db8
+          test "$(git hash-object 'verification/multi_pool_scope_escape_compile_fail.rs')" = abaae9cc80a5aa71f24f7f6364ef827b8e0e3a9a
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/multi_pool_allocator_order.rs -o "$RUNNER_TEMP/order-$opt"
+            timeout 90 "$RUNNER_TEMP/order-$opt" --nocapture | tee "$RUNNER_TEMP/order-$opt.out"
+            grep -F 'ALLOCATOR_ORDER_PASS cases=756 success=432 rollback=324 observed_frees=810' "$RUNNER_TEMP/order-$opt.out"
+            grep -F '9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/order-$opt.out"
+          done
+          if rustc --edition=2021 verification/multi_pool_scope_escape_compile_fail.rs -o "$RUNNER_TEMP/escape" > "$RUNNER_TEMP/escape.log" 2>&1; then exit 1; fi
+          grep -F 'error[E0597]' "$RUNNER_TEMP/escape.log"
+          echo SCOPED_BORROW_ESCAPE_REJECTED
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  net_scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Verify exact public source and execute candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git 0632d54a6e23bc638dc85bf181c57df027a9c349
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 0632d54a6e23bc638dc85bf181c57df027a9c349
+          test "$(git hash-object .github/workflows/scoped-multi-pool-backing.yml)" = da16e0b5a128282dc2ac96beb2a37dd2609592af
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "0632d54a6e23bc638dc85bf181c57df027a9c349"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = 2bf695acd00b0e76e3b8f50d23d71efbc15fb246
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = f621f17901f8f2e268ccf3ae7cd8091b8163b656
+          test "$(git hash-object 'verification/ScopedMultiPoolAllocation/Program.cs')" = 220239b15112997c7c95c6fc691d223efc75e3a7
+          test "$(git hash-object 'verification/ScopedMultiPoolAllocation/ScopedMultiPoolAllocation.csproj')" = 32349938241d4b44fd68f62db952214b94e717f3
+          d=verification/ScopedMultiPoolAllocation
+          for mode in Debug Release; do
+            dotnet build "$d/ScopedMultiPoolAllocation.csproj" -c "$mode" --nologo
+            dotnet "$d/bin/$mode/net8.0/ScopedMultiPoolAllocation.dll" | tee "$RUNNER_TEMP/$mode.out"
+            grep -Fx 'NET_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 dispose_races=64' "$RUNNER_TEMP/$mode.out"
+          done
+          dotnet publish "$d/ScopedMultiPoolAllocation.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          file "$RUNNER_TEMP/native/ScopedMultiPoolAllocation" | grep -F 'ELF 64-bit'
+          "$RUNNER_TEMP/native/ScopedMultiPoolAllocation" | tee "$RUNNER_TEMP/native.out"
+          grep -Fx 'NET_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 dispose_races=64' "$RUNNER_TEMP/native.out"
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
