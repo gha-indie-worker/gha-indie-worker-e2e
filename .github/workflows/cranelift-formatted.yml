@@ -1,0 +1,31 @@
+name: Exact formatted guarded i32 candidate replay
+on:
+  push:
+    branches: ['ci/cranelift-619-formatted-replay-20261205']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify public candidate and run compiler regression gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git 2d45283ac5b0aff3dae453f9a69ffbda8a0c0dbf
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 2d45283ac5b0aff3dae453f9a69ffbda8a0c0dbf
+          test "$(git hash-object .github/workflows/guarded-i32-native.yml)" = cfa013c592b2171441717ff59e1b2e8de2ad3b43
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "2d45283ac5b0aff3dae453f9a69ffbda8a0c0dbf"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          ulimit -c 0
+          cargo build --locked --bin orescranelift
+          node tests/checked_i32_guarded_native.mjs target/debug/orescranelift
+          cargo test --locked --test checked_i64_shared_corpus --test checked_u64_aot
+          cargo fmt --all -- --check
+          git diff --exit-code HEAD --
+          cargo clippy --locked --bin orescranelift -- -D warnings
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
