@@ -1,0 +1,26 @@
+name: Atto escape specification integrated proof replay
+on:
+  push:
+    branches: [ci/atto-escape-spec-integrated-518-20261205]
+permissions:
+  contents: read
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Exact public merge candidate and full escape corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init spec
+          git -C spec fetch --depth=1 https://github.com/atto-lang/atto-spec.git 444554dce7a2aa0ef18ee6f5a5f74b44e9b14bca
+          git -C spec checkout --detach FETCH_HEAD
+          test "$(git -C spec rev-parse HEAD)" = 444554dce7a2aa0ef18ee6f5a5f74b44e9b14bca
+          test "$(git -C spec rev-parse HEAD^{tree})" = 592eb45e12cef6eca7731c9080fbaeec93528d02
+          cd spec
+          node --version
+          for script in formal/check-escape-graph-parity-fixtures-v1.mjs formal/escape-dependency-scope-reference-v1.mjs formal/escape-incremental-reference-v1.mjs formal/escape-sidecar-publication-reference-v1.mjs formal/escape-sidecar-trigger-reference-v1.mjs formal/escape-summary-projection-reference-v1.mjs; do
+            echo "REPLAY $script"
+            node "$script"
+          done
