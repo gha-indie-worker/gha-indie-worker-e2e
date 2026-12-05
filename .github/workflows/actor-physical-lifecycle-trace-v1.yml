@@ -1,0 +1,46 @@
+name: Physical actor lifecycle reference trace checker
+on:
+  pull_request:
+    paths: ['formal/actor-physical-lifecycle-trace-v1.mjs', '.github/workflows/actor-physical-lifecycle-trace-v1.yml']
+  push:
+    branches: [main]
+    paths: ['formal/actor-physical-lifecycle-trace-v1.mjs', '.github/workflows/actor-physical-lifecycle-trace-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact trace oracle and require complete witnesses
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          src=formal/actor-physical-lifecycle-trace-v1.mjs
+          test "$(git hash-object "$src")" = "$(git rev-parse "HEAD:$src")"
+          timeout 30 node "$src" --self-test > "$RUNNER_TEMP/lifecycle.json"
+          node --input-type=module - "$RUNNER_TEMP/lifecycle.json" <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const r=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          assert.equal(r.positive,9);
+          assert.equal(r.interleavings,3432);
+          assert.equal(r.mutations,19);
+          assert.deepEqual(r.detected,{"early_refund":"premature settlement","missing_unpin":"release before quiescence","missing_retire":"release before quiescence","missing_free":"physical backing still owned","stale_claim":"claim denied","wrong_carrier":"execution retirement denied","duplicate_settle":"unknown or settled receipt","duplicate_free":"invalid physical free","incomplete":"incomplete lifecycle","claim_after_close":"claim denied","overlapping_incarnation":"incarnation overlap or replay","stale_incarnation":"incarnation overlap or replay","peer_early_admission":"reservation denied","duplicate_unpin":"invalid pin retirement","duplicate_pin":"pin denied","unknown_field":"event schema mismatch","unknown_event":"invalid event","release_end_early":"physical backing still owned","empty_trace":"incomplete lifecycle"});
+          console.log(JSON.stringify(r));
+          console.log('ACTOR_PHYSICAL_LIFECYCLE_REFERENCE_PASS');
+          JS
+          printf '%s\n' '{"capacity":1,"events":[{"op":"reserve","receipt":"r","actor":"a","generation":1,"units":1},{"op":"close","receipt":"r","reason":"rollback"},{"op":"release_begin","receipt":"r"},{"op":"release_end","receipt":"r"},{"op":"settle","receipt":"r"}]}' | node "$src"
+          if printf '%s\n' '{"capacity":1,"events":[]}' | node "$src"; then
+            echo 'Empty trace unexpectedly accepted' >&2
+            exit 1
+          fi
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='QUALIFIED_SOURCE_HEAD_TREE %H %T'
