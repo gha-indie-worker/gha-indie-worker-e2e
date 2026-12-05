@@ -1,0 +1,122 @@
+name: Java explicit inferred-exclusive-loan qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/java-explicit-inferred-loan.yml']
+permissions:
+  contents: read
+jobs:
+  ownership:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch exact public source head and verify tree
+        env:
+          SOURCE_HEAD: '3f4c6180a8b7d6bef9445724056d8862caa1a698'
+          SOURCE_TREE: '44307623424ff60ae8e203789bb354da49dc2426'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source write-tree)" = "$SOURCE_TREE"
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Execute focused ownership and closure suite on exact source snapshot
+        working-directory: source
+        env:
+          SOURCE_HEAD: '3f4c6180a8b7d6bef9445724056d8862caa1a698'
+          SOURCE_TREE: '44307623424ff60ae8e203789bb354da49dc2426'
+        run: |
+          set -euo pipefail
+          mvn -B -ntp -Dtest=OwnershipAndClosureTest test
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'JAVA_EXPLICIT_INFERRED_LOAN_PASS'
+
+  full-java-suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch exact build PR source head and verify tree
+        env:
+          SOURCE_HEAD: '46241113b140164c3f20e2843db8ebd2964c2455'
+          SOURCE_TREE: 'c2c36e5dfcba8e7d21ba2551508958ed73731119'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source write-tree)" = "$SOURCE_TREE"
+          git -C source log -1 --format='BUILD_PR_SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: source/pom.xml
+      - name: Run complete Maven test suite with stable FFM release target
+        working-directory: source
+        env:
+          SOURCE_HEAD: '46241113b140164c3f20e2843db8ebd2964c2455'
+          SOURCE_TREE: 'c2c36e5dfcba8e7d21ba2551508958ed73731119'
+        run: |
+          set -euo pipefail
+          mvn -B -ntp test
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'JAVA22_FFM_BUILD_FULL_TEST_PASS'
+
+  native-aot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch exact build PR source head and verify tree
+        env:
+          SOURCE_HEAD: '46241113b140164c3f20e2843db8ebd2964c2455'
+          SOURCE_TREE: 'c2c36e5dfcba8e7d21ba2551508958ed73731119'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source write-tree)" = "$SOURCE_TREE"
+          git -C source log -1 --format='NATIVE_AOT_SOURCE_HEAD_TREE %H %T'
+      - uses: graalvm/setup-graalvm@27b360dbb857524eaf0b4c4cef364d38e5b4f173
+        with:
+          version: '25.3'
+          java-version: '25'
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build strict Native Image with project native-aot profile
+        working-directory: source
+        env:
+          SOURCE_HEAD: '46241113b140164c3f20e2843db8ebd2964c2455'
+          SOURCE_TREE: 'c2c36e5dfcba8e7d21ba2551508958ed73731119'
+        run: |
+          set -euo pipefail
+          native-image --version
+          mvn -B -ntp -Pnative-aot -DskipTests package
+          test -x target/ores-aot
+          target/ores-aot --version
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'JAVA22_FFM_NATIVE_AOT_NO_FALLBACK_PASS'
