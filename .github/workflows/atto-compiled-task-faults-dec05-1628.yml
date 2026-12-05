@@ -1,0 +1,49 @@
+name: Atto actual compiled task fault corpus
+on:
+  push:
+    branches: ['ci/atto-compiled-task-faults-dec05-1628']
+permissions:
+  contents: read
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Exact merged compiler and host backing observer
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 3c050e86710591e2e2f1bb0edd19c8467f188647
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 3c050e86710591e2e2f1bb0edd19c8467f188647
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'verification/compiled-task-backing-v1/faults.mjs')" = 16fc9491ebb558c01b6cb4305839be680896bf98
+          test "$(git hash-object 'verification/compiled-task-backing-v1/normal.atto')" = 24dcee9aeecd65c09a0e81b09f79ff6a62fd8bca
+          test "$(git hash-object 'verification/compiled-task-backing-v1/trap.atto')" = d53232572037c198ba6bf25e0de1286b429d4bef
+          test "$(git hash-object 'verification/compiled-task-backing-v1/loop.atto')" = efd94d43d3f17f1b3d0b345b2898c8171702f356
+          export GIT_TERMINAL_PROMPT=0
+          fetch_public(){
+           git init -q "$RUNNER_TEMP/$1"
+           git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --depth=1 --no-tags "https://github.com/atto-lang/atto-source.$1.git" "$2"
+           git -C "$RUNNER_TEMP/$1" checkout --detach FETCH_HEAD
+           test "$(git -C "$RUNNER_TEMP/$1" rev-parse HEAD)" = "$2"
+           git -C "$RUNNER_TEMP/$1" log -1 --format='DEPENDENCY_HEAD_TREE %H %T'
+          }
+          fetch_public rs 517dcf0aca57e7b8d7c5358dfd327a050ba4ed4d
+          test "$(git hash-object "$RUNNER_TEMP/rs/src/wasm.rs")" = 1e4a38f646de5030f5716fafb7e5d118c0d28952
+          fetch_public js 1cfc1aff2b74983e4d72b61780c24ffa56686128
+          test "$(git hash-object "$RUNNER_TEMP/js/src/task-backing-runner-v1.mjs")" = 89d4b55ce85ea15de621c46b72f2d076f22157ba
+          fetch_public wasm e713a3d1130156b2993c6a829de1d9653856f0ee
+          test "$(git hash-object "$RUNNER_TEMP/wasm/src/task-backing-runner-v1.mjs")" = 89d4b55ce85ea15de621c46b72f2d076f22157ba
+          cargo build --locked --manifest-path "$RUNNER_TEMP/rs/Cargo.toml" --bin attoc
+          compiler="$RUNNER_TEMP/rs/target/debug/attoc"
+          for n in normal trap loop; do
+           "$compiler" --host-backed-task-v1 "verification/compiled-task-backing-v1/$n.atto" -o "$RUNNER_TEMP/$n.wasm"
+          done
+          "$compiler" "verification/compiled-task-backing-v1/normal.atto" -o "$RUNNER_TEMP/legacy.wasm"
+          for b in js wasm; do
+           node verification/compiled-task-backing-v1/faults.mjs "$RUNNER_TEMP/$b/src/task-backing-runner-v1.mjs" "$RUNNER_TEMP/normal.wasm" "$RUNNER_TEMP/trap.wasm" "$RUNNER_TEMP/loop.wasm" "$RUNNER_TEMP/legacy.wasm" | tee "$RUNNER_TEMP/$b.out"
+           grep -Fx 'COMPILED_TASK_FAULT_PASS completed=64 trapped=64 turn_limits=64 allocation_rollbacks=64 early_stops=64 observed_scrubs=256 turns_before_limits=16384' "$RUNNER_TEMP/$b.out"
+          done
