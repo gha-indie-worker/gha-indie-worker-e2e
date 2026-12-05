@@ -1,0 +1,47 @@
+name: Scoped multi-pool native allocation and rollback
+on:
+  pull_request:
+    paths:
+      - 'src/main/cpp/oreslang/runtime/MultiPool*V1.hpp'
+      - 'verification/multi_pool_scoped_allocation.cpp'
+      - 'formal/ScopedAllocationCharge.smt2'
+      - '.github/workflows/scoped-multi-pool-allocation.yml'
+  push:
+    branches: ['feat/scoped-multi-pool-allocation-dec05']
+permissions:
+  contents: read
+jobs:
+  scoped:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Native allocation and formal charge obligations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          inc=src/main/cpp/oreslang/runtime
+          src=verification/multi_pool_scoped_allocation.cpp
+          test "$(git hash-object "$inc/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object "$inc/MultiPoolScopedAllocationV1.hpp")" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object "$src")" = e8cd1c1bf8e7b42bd695f2e0a4d361a2bced6bc4
+          test "$(git hash-object formal/ScopedAllocationCharge.smt2)" = d76a08d1676eebf0b3791b3dc87d137df9b2a0d8
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          timeout 60s z3 -smt2 formal/ScopedAllocationCharge.smt2 > "$RUNNER_TEMP/actual" 2> "$RUNNER_TEMP/err"
+          test ! -s "$RUNNER_TEMP/err"
+          printf '%s\n' unsat unsat unsat unsat sat sat | diff -u - "$RUNNER_TEMP/actual"
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -I"$inc" "$src" -o "$RUNNER_TEMP/gcc"
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -pthread -I"$inc" "$src" -o "$RUNNER_TEMP/clang"
+          for mode in gcc clang; do
+            timeout 60s "$RUNNER_TEMP/$mode" > "$RUNNER_TEMP/$mode.out"
+            printf '%s\n' 'SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 freed=810 denials=2' | diff -u - "$RUNNER_TEMP/$mode.out"
+            cat "$RUNNER_TEMP/$mode.out"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"
