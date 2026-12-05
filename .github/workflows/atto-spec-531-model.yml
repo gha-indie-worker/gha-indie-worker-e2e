@@ -1,0 +1,24 @@
+name: Atto spec 531 bounded region model
+on:
+  push:
+    branches: [ci/atto-spec-531-model-1ad00f7-20261205]
+    paths: ['.github/workflows/atto-spec-531-model.yml']
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact public model blob
+        run: |
+          test "$(git hash-object qualification/atto-spec-531/ownership-lock-elision-region-v1.mjs)" = 0895b20f747ca8816a29d14b54751534b0ff0f55
+      - name: Execute and check model evidence
+        run: |
+          node --version
+          node qualification/atto-spec-531/ownership-lock-elision-region-v1.mjs > result.json
+          cat result.json
+          node --input-type=module -e 'import fs from "node:fs"; const r=JSON.parse(fs.readFileSync("result.json","utf8")); if(r.pairs!==400 || r.commutations!==760 || r.safe.violation!==false || r.safe.states!==1682 || r.safe.edges!==6401 || r.eligibilityNegativeControls!==7 || Object.keys(r.mutations).length!==3 || !Object.values(r.mutations).every(x=>x.violation===true)) process.exit(1)'
