@@ -1,0 +1,31 @@
+name: Atto actual checked retention witness
+on:
+  push:
+    branches: [ci/atto-retention-1469-20261205]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Exact public compiler head
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git d9fb23f03a4a682339216971b872373a5ef34104
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = d9fb23f03a4a682339216971b872373a5ef34104
+          test "$(git -C compiler rev-parse HEAD^{tree})" = 302d3c6cb9579c2ae0bdd7ff9c33b11fa1bae3f2
+          rustc -Vv
+      - name: Actual guest and focused tests
+        working-directory: compiler
+        run: |
+          set -euo pipefail
+          cargo test --locked --test escape_new_site_seed --test allocation_census
+          cargo build --locked --bin attoc
+          node tests/escape-new-seed-guest.mjs target/debug/attoc
+          node tests/allocation-census-capacity.mjs target/debug/attoc
+      - name: Optimized evidence tests
+        working-directory: compiler
+        run: cargo test --locked --release --test escape_new_site_seed
