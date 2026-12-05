@@ -1,0 +1,300 @@
+name: Exact public allocator lifetime and generation parity
+on:
+  push:
+    branches: ['ci/allocator-lifetimes-generation-parity-20261205']
+permissions:
+  contents: read
+jobs:
+  clif_order:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify exact public source and execute material candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.cranelift.git 1d87c9b47329d2a10f7dc168e91405dcc302bba9
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 1d87c9b47329d2a10f7dc168e91405dcc302bba9
+          test "$(git hash-object .github/workflows/multi-pool-allocator-order.yml)" = 7ce0aa2dfca22014e83b1ac8397065a5d920eb81
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "1d87c9b47329d2a10f7dc168e91405dcc302bba9"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object 'verification/multi_pool_allocator_order.rs')" = d29ec3b3207e1d8720275e52df1e3506913e8db8
+          test "$(git hash-object 'verification/multi_pool_scope_escape_compile_fail.rs')" = abaae9cc80a5aa71f24f7f6364ef827b8e0e3a9a
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/multi_pool_allocator_order.rs -o "$RUNNER_TEMP/order-$opt"
+            timeout 90 "$RUNNER_TEMP/order-$opt" --nocapture | tee "$RUNNER_TEMP/order-$opt.out"
+            grep -F 'ALLOCATOR_ORDER_PASS cases=756 success=432 rollback=324 observed_frees=810' "$RUNNER_TEMP/order-$opt.out"
+            grep -F '9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/order-$opt.out"
+          done
+          if rustc --edition=2021 verification/multi_pool_scope_escape_compile_fail.rs -o "$RUNNER_TEMP/escape" > "$RUNNER_TEMP/escape.log" 2>&1; then exit 1; fi
+          grep -F 'error[E0597]' "$RUNNER_TEMP/escape.log"
+          echo SCOPED_BORROW_ESCAPE_REJECTED
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  rust_order:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify exact public source and execute material candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git 2ad82b5e641fa35e5634a56ff812706bb8129e5b
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 2ad82b5e641fa35e5634a56ff812706bb8129e5b
+          test "$(git hash-object .github/workflows/multi-pool-allocator-order.yml)" = 7ce0aa2dfca22014e83b1ac8397065a5d920eb81
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "2ad82b5e641fa35e5634a56ff812706bb8129e5b"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object 'verification/multi_pool_allocator_order.rs')" = d29ec3b3207e1d8720275e52df1e3506913e8db8
+          test "$(git hash-object 'verification/multi_pool_scope_escape_compile_fail.rs')" = abaae9cc80a5aa71f24f7f6364ef827b8e0e3a9a
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/multi_pool_allocator_order.rs -o "$RUNNER_TEMP/order-$opt"
+            timeout 90 "$RUNNER_TEMP/order-$opt" --nocapture | tee "$RUNNER_TEMP/order-$opt.out"
+            grep -F 'ALLOCATOR_ORDER_PASS cases=756 success=432 rollback=324 observed_frees=810' "$RUNNER_TEMP/order-$opt.out"
+            grep -F '9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/order-$opt.out"
+          done
+          if rustc --edition=2021 verification/multi_pool_scope_escape_compile_fail.rs -o "$RUNNER_TEMP/escape" > "$RUNNER_TEMP/escape.log" 2>&1; then exit 1; fi
+          grep -F 'error[E0597]' "$RUNNER_TEMP/escape.log"
+          echo SCOPED_BORROW_ESCAPE_REJECTED
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  net_scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Verify exact public source and execute material candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git 135d0410932d1c7d8bc04d6a0fa027a26ad4a78e
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 135d0410932d1c7d8bc04d6a0fa027a26ad4a78e
+          test "$(git hash-object .github/workflows/scoped-multi-pool-backing.yml)" = da16e0b5a128282dc2ac96beb2a37dd2609592af
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "135d0410932d1c7d8bc04d6a0fa027a26ad4a78e"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = 2bf695acd00b0e76e3b8f50d23d71efbc15fb246
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = f621f17901f8f2e268ccf3ae7cd8091b8163b656
+          test "$(git hash-object 'verification/ScopedMultiPoolAllocation/Program.cs')" = 220239b15112997c7c95c6fc691d223efc75e3a7
+          test "$(git hash-object 'verification/ScopedMultiPoolAllocation/ScopedMultiPoolAllocation.csproj')" = 32349938241d4b44fd68f62db952214b94e717f3
+          d=verification/ScopedMultiPoolAllocation
+          for mode in Debug Release; do
+            dotnet build "$d/ScopedMultiPoolAllocation.csproj" -c "$mode" --nologo
+            dotnet "$d/bin/$mode/net8.0/ScopedMultiPoolAllocation.dll" | tee "$RUNNER_TEMP/$mode.out"
+            grep -Fx 'NET_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 dispose_races=64' "$RUNNER_TEMP/$mode.out"
+          done
+          dotnet publish "$d/ScopedMultiPoolAllocation.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          file "$RUNNER_TEMP/native/ScopedMultiPoolAllocation" | grep -F 'ELF 64-bit'
+          "$RUNNER_TEMP/native/ScopedMultiPoolAllocation" | tee "$RUNNER_TEMP/native.out"
+          grep -Fx 'NET_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 dispose_races=64' "$RUNNER_TEMP/native.out"
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  java_scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify exact public source and execute material candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git 6e7f3b8dcc015af60065519bfad32277e8a07ee6
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 6e7f3b8dcc015af60065519bfad32277e8a07ee6
+          test "$(git hash-object .github/workflows/scoped-multi-pool-backing.yml)" = 3d38d3a39d0ed20c5bfca0b3820a6d7d170819b3
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "6e7f3b8dcc015af60065519bfad32277e8a07ee6"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')" = 316cf61e29f7dc42355d9d99633d376d560cac5c
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')" = 0a1083fb2cbcd61b50d9dd708f74f9bbe492e6ac
+          test "$(git hash-object 'verification/scoped-multi-pool/ScopedAllocationCheck.java')" = ba76f688a413ce91943a5303edc8ac6a63db6155
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          j=/usr/lib/jvm/java-21-openjdk-amd64/bin
+          "$j/javac" --enable-preview --release 21 -Xlint:all,-preview -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/MultiPool{ReservationLedger,ScopedAllocation}V1.java verification/scoped-multi-pool/ScopedAllocationCheck.java
+          for mode in tiered interpreted; do
+            flags=()
+            if [ "$mode" = interpreted ]; then flags=(-Xint); fi
+            "$j/java" --enable-preview "${flags[@]}" -cp "$RUNNER_TEMP/classes" dev.atto.runtime.memory.ScopedAllocationCheck | tee "$RUNNER_TEMP/$mode.out"
+            grep -Fx 'JAVA_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324' "$RUNNER_TEMP/$mode.out"
+          done
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  net_generation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Verify exact public source and execute material candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git d79cdf32bddef3d71d20e7567a0cad5fddeebe35
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = d79cdf32bddef3d71d20e7567a0cad5fddeebe35
+          test "$(git hash-object .github/workflows/physical-ledger-u64-boundaries.yml)" = 51ecc806c5caf277b869e52c01d55b44d001105d
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "d79cdf32bddef3d71d20e7567a0cad5fddeebe35"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          project=verification/PhysicalLedgerU64BoundariesV1/PhysicalLedgerU64BoundariesV1.csproj
+          check() {
+            grep -Fx 'LEDGER_U64_PASS cases=784 admits=622 denies=946' "$RUNNER_TEMP/u64.log"
+            grep -Fx 'LEDGER_RECEIPT_IDENTITY_PASS caps=7' "$RUNNER_TEMP/u64.log"
+            grep -Fx 'LEDGER_FINAL_GENERATION_PASS sibling_rounds=128 duplicate_rounds=128' "$RUNNER_TEMP/u64.log"
+          }
+          for config in Debug Release; do
+            dotnet run --project "$project" -c "$config" | tee "$RUNNER_TEMP/u64.log"
+            check
+          done
+          dotnet publish "$project" -c Release -r linux-x64 -p:PublishAot=true -o "$RUNNER_TEMP/u64-native"
+          mkdir "$RUNNER_TEMP/u64-isolated"
+          cp "$RUNNER_TEMP/u64-native/PhysicalLedgerU64BoundariesV1" "$RUNNER_TEMP/u64-isolated/"
+          env -i PATH=/usr/bin:/bin "$RUNNER_TEMP/u64-isolated/PhysicalLedgerU64BoundariesV1" | tee "$RUNNER_TEMP/u64.log"
+          check
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  llvm_generation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify exact public source and execute material candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git 8a0a29a6e848233168789d15a606ff2fa018982c
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 8a0a29a6e848233168789d15a606ff2fa018982c
+          test "$(git hash-object .github/workflows/physical-ledger-receipt-concurrency.yml)" = 4bb682777ad684767d90472eb4ebaf835199c623
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "8a0a29a6e848233168789d15a606ff2fa018982c"
+          for cxx in g++ clang++; do
+            "$cxx" -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -UNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie -Isrc/main/cpp/oreslang/runtime verification/physical_ledger_receipt_concurrency_v1.cpp -o "$RUNNER_TEMP/receipt"
+            "$RUNNER_TEMP/receipt" | tee "$RUNNER_TEMP/result"
+            grep -Fx 'RECEIPT_CONCURRENCY_PASS rounds=256 calls=768' "$RUNNER_TEMP/result"
+          done
+          g++ -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -UNDEBUG -fsanitize=thread -fno-pie -no-pie -Isrc/main/cpp/oreslang/runtime verification/physical_ledger_receipt_concurrency_v1.cpp -o "$RUNNER_TEMP/receipt-tsan"
+          TSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/receipt-tsan" | tee "$RUNNER_TEMP/result"
+          grep -Fx 'RECEIPT_CONCURRENCY_PASS rounds=256 calls=768' "$RUNNER_TEMP/result"
+          for cxx in g++ clang++; do
+            "$cxx" -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -UNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie -Isrc/main/cpp/oreslang/runtime verification/physical_ledger_final_generation_v1.cpp -o "$RUNNER_TEMP/final"
+            "$RUNNER_TEMP/final" | tee "$RUNNER_TEMP/final.log"
+            grep -Fx 'LEDGER_FINAL_GENERATION_PASS sibling_rounds=128 duplicate_rounds=128' "$RUNNER_TEMP/final.log"
+          done
+          g++ -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -UNDEBUG -fsanitize=thread -fno-pie -no-pie -Isrc/main/cpp/oreslang/runtime verification/physical_ledger_final_generation_v1.cpp -o "$RUNNER_TEMP/final-tsan"
+          TSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/final-tsan" | tee "$RUNNER_TEMP/final.log"
+          grep -Fx 'LEDGER_FINAL_GENERATION_PASS sibling_rounds=128 duplicate_rounds=128' "$RUNNER_TEMP/final.log"
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  forge_generation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify exact public source and execute material candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.forge.git ab0e42bd4196ee421b77c9365c31e5f61e4111df
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = ab0e42bd4196ee421b77c9365c31e5f61e4111df
+          test "$(git hash-object .github/workflows/physical-ledger-receipt-concurrency.yml)" = ba7c63c1709c3e1b526b599b1f7f11ed044fcbfe
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "ab0e42bd4196ee421b77c9365c31e5f61e4111df"
+          for cxx in g++ clang++; do
+            "$cxx" -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -UNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie -Iruntime verification/physical_ledger_receipt_concurrency_v1.cpp -o "$RUNNER_TEMP/receipt"
+            "$RUNNER_TEMP/receipt" | tee "$RUNNER_TEMP/result"
+            grep -Fx 'RECEIPT_CONCURRENCY_PASS rounds=256 calls=768' "$RUNNER_TEMP/result"
+          done
+          g++ -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -UNDEBUG -fsanitize=thread -fno-pie -no-pie -Iruntime verification/physical_ledger_receipt_concurrency_v1.cpp -o "$RUNNER_TEMP/receipt-tsan"
+          TSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/receipt-tsan" | tee "$RUNNER_TEMP/result"
+          grep -Fx 'RECEIPT_CONCURRENCY_PASS rounds=256 calls=768' "$RUNNER_TEMP/result"
+          for cxx in g++ clang++; do
+            "$cxx" -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -UNDEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie -Iruntime verification/physical_ledger_final_generation_v1.cpp -o "$RUNNER_TEMP/final"
+            "$RUNNER_TEMP/final" | tee "$RUNNER_TEMP/final.log"
+            grep -Fx 'LEDGER_FINAL_GENERATION_PASS sibling_rounds=128 duplicate_rounds=128' "$RUNNER_TEMP/final.log"
+          done
+          g++ -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g -UNDEBUG -fsanitize=thread -fno-pie -no-pie -Iruntime verification/physical_ledger_final_generation_v1.cpp -o "$RUNNER_TEMP/final-tsan"
+          TSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/final-tsan" | tee "$RUNNER_TEMP/final.log"
+          grep -Fx 'LEDGER_FINAL_GENERATION_PASS sibling_rounds=128 duplicate_rounds=128' "$RUNNER_TEMP/final.log"
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  rust_loom:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify exact public source and execute material candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git 117bae96cd409849e069cfa6c72b2af6bbbe64b5
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 117bae96cd409849e069cfa6c72b2af6bbbe64b5
+          test "$(git hash-object .github/workflows/physical-ledger-loom.yml)" = f8d9b1bd6bfa7260299fb0e198ad98cadea0bb94
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "117bae96cd409849e069cfa6c72b2af6bbbe64b5"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          cd verification/loom-ledger
+          test "$(sha256sum Cargo.lock | cut -d' ' -f1)" = f7ff113741c0683ccd47039ff404b84ed2e285b7b0b058f7a5044409f72c7b3a
+          cargo test --locked --release -- --nocapture
+          git diff --exit-code HEAD --
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  forge_left_right:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify exact public source and execute material candidate gates
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.forge.git d9ec1695c55b444fde5425dff741ba89b4826ba0
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = d9ec1695c55b444fde5425dff741ba89b4826ba0
+          test "$(git hash-object .github/workflows/left-right-step-probe.yml)" = 0c444d152f2d1ff2fc858c08d9827f5ad19d58ea
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for CXX in g++ clang++; do
+            for OPT in 0 2; do
+              "$CXX" -std=c++17 -O"$OPT" -g -pthread -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie experiments/left_right_step_probe.cpp -o /tmp/left-right-step
+              timeout 60s /tmp/left-right-step
+            done
+          done
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
