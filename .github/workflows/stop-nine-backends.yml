@@ -83,6 +83,10 @@ jobs:
           z3 -version
       - name: Execute exact SMT obligations and mutation controls in normal and optimized Python
         working-directory: source
+        env:
+          SOURCE_HEAD: ${{ matrix.head }}
+          SOURCE_TREE: ${{ matrix.tree }}
+          BACKEND: ${{ matrix.backend }}
         run: |
           set -euo pipefail
           timeout 60s z3 -smt2 formal/CarrierStopQuiescenceRank.smt2 > "$RUNNER_TEMP/smt.log" 2> "$RUNNER_TEMP/smt.err"
