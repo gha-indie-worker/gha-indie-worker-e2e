@@ -714,3 +714,181 @@ mod immediate_boundary_refinement {
         assert_eq!(q.accounting().accepted_bytes, 1);
     }
 }
+
+
+#[cfg(test)]
+mod randomized_accounting_modelcheck {
+    use super::*;
+
+    fn next(seed: &mut u64) -> u64 {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *seed
+    }
+
+    fn check(q: &BufferedStdio, max_records: usize, max_bytes: usize,
+             max_waiters: usize, max_pending: usize) {
+        let a = q.accounting();
+        assert!(a.accepted_records <= max_records, "accepted record budget: {a:?}");
+        assert!(a.accepted_bytes <= max_bytes, "accepted byte budget: {a:?}");
+        assert!(a.pending_records + a.retained_receipts <= max_waiters,
+                "waiter plus receipt budget: {a:?}");
+        assert!(a.pending_bytes <= max_pending, "pending byte budget: {a:?}");
+        assert_eq!(a.accepted_records, q.records.len() + usize::from(q.active.is_some()));
+        assert_eq!(a.pending_records, q.pending.len());
+        assert_eq!(a.retained_receipts, q.ready.len());
+        assert_eq!(a.pending_bytes, q.pending.iter().map(|p| p.text.len()).sum::<usize>());
+        assert_eq!(a.accepted_bytes,
+            q.records.iter().map(|r| r.text.len()).sum::<usize>()
+                + q.active.map_or(0, |(_, bytes)| bytes));
+    }
+
+    #[test]
+    fn deterministic_randomized_transition_sequences_preserve_all_accounting() {
+        const SEEDS: usize = 128;
+        const STEPS: usize = 1024;
+        let mut total = 0usize;
+        for case in 0..SEEDS {
+            let max_records = 1 + case % 4;
+            let max_bytes = 8 + (case * 17) % 65;
+            let max_waiters = 1 + case % 8;
+            let max_pending = 8 + (case * 29) % 129;
+            let mut q = BufferedStdio::new(
+                max_records, max_bytes, max_waiters, max_pending
+            ).unwrap();
+            let owners = [
+                Owner { execution: 1, generation: 1 },
+                Owner { execution: 1, generation: 2 },
+                Owner { execution: 2, generation: 1 },
+            ];
+            let mut tickets: Vec<(Owner, Ticket)> = Vec::new();
+            let mut sink: Option<SinkTicket> = None;
+            let mut seed = 0x9e37_79b9_7f4a_7c15u64 ^ case as u64;
+            for _ in 0..STEPS {
+                let choice = next(&mut seed) % 10;
+                let owner = owners[(next(&mut seed) as usize) % owners.len()];
+                let n = (next(&mut seed) % 20) as usize;
+                let text = match n % 4 {
+                    0 => "é".repeat(n),
+                    1 => "😀".repeat(n),
+                    2 => "x".repeat(n),
+                    _ => String::new(),
+                };
+                match choice {
+                    0 | 1 => { let _ = q.admit(owner, &text); }
+                    2 => { let _ = q.try_admit_immediate(owner, &text); }
+                    3 => {
+                        if sink.is_none() {
+                            if let Some((ticket, _payload)) = q.take_sink() {
+                                sink = Some(ticket);
+                            }
+                        }
+                    }
+                    4 => {
+                        if let Some(ticket) = sink.take() {
+                            let _ = q.finish_sink(ticket, true);
+                        }
+                    }
+                    5 => {
+                        if let Some(ticket) = sink.take() {
+                            let _ = q.finish_sink(ticket, false);
+                        }
+                    }
+                    6 => {
+                        if !tickets.is_empty() {
+                            let i = (next(&mut seed) as usize) % tickets.len();
+                            let (ticket_owner, ticket) = tickets[i];
+                            let _ = q.cancel(ticket_owner, ticket);
+                        }
+                    }
+                    7 => {
+                        if !tickets.is_empty() {
+                            let i = (next(&mut seed) as usize) % tickets.len();
+                            let (ticket_owner, ticket) = tickets[i];
+                            let _ = q.take_ready(ticket_owner, ticket);
+                        }
+                    }
+                    8 => q.retire(owner),
+                    _ => {
+                        if next(&mut seed) & 1 == 0 { q.seal(); } else { q.abort(); }
+                    }
+                }
+                // Keep only known tickets created by successful admission; a
+                // ready receipt may be consumed, retired, sealed or invalidated.
+                if let Ok(Admission::Pending(ticket)) = q.admit(owner, &text) {
+                    tickets.push((owner, ticket));
+                }
+                check(&q, max_records, max_bytes, max_waiters, max_pending);
+                total += 1;
+            }
+        }
+        assert_eq!(total, SEEDS * STEPS);
+        println!("STDIO_ACCOUNTING_MODELCHECK cases={SEEDS} transitions={total}");
+    }
+}
+
+
+#[cfg(test)]
+mod descriptor_ticket_isolation_tests {
+    use super::*;
+
+    const OWNER: Owner = Owner { execution: 7, generation: 3 };
+    const OTHER_GENERATION: Owner = Owner { execution: 7, generation: 4 };
+
+    fn pending(q: &mut BufferedStdio) -> Ticket {
+        assert_eq!(q.admit(OWNER, "a"), Ok(Admission::Accepted));
+        match q.admit(OWNER, "b").unwrap() {
+            Admission::Pending(ticket) => ticket,
+            Admission::Accepted => panic!("second record must wait"),
+        }
+    }
+
+    #[test]
+    fn waiter_tickets_are_descriptor_scoped_and_owner_scoped() {
+        let mut left = BufferedStdio::new(1, 16, 2, 16).unwrap();
+        let mut right = BufferedStdio::new(1, 16, 2, 16).unwrap();
+        let left_ticket = pending(&mut left);
+        let right_ticket = pending(&mut right);
+
+        // Both descriptors allocate the same local numeric waiter ID and
+        // share the same owner value. Descriptor identity must still differ.
+        assert_ne!(left_ticket, right_ticket);
+        let left_before = left.accounting();
+        let right_before = right.accounting();
+
+        assert!(!right.cancel(OWNER, left_ticket));
+        assert_eq!(right.take_ready(OWNER, left_ticket), Err(Error::Stale));
+        assert_eq!(right.take_ready(OTHER_GENERATION, right_ticket), Err(Error::Stale));
+        assert!(!right.cancel(OTHER_GENERATION, right_ticket));
+        assert_eq!(left.accounting(), left_before);
+        assert_eq!(right.accounting(), right_before);
+
+        assert!(right.cancel(OWNER, right_ticket));
+        assert_eq!(right.accounting().pending_records, 0);
+        assert_eq!(left.accounting(), left_before);
+        assert_eq!(left.take_ready(OWNER, left_ticket), Ok(None));
+    }
+
+    #[test]
+    fn sink_tickets_are_descriptor_scoped_and_stale_attempts_are_atomic() {
+        let mut left = BufferedStdio::new(1, 16, 1, 16).unwrap();
+        let mut right = BufferedStdio::new(1, 16, 1, 16).unwrap();
+        assert_eq!(left.admit(OWNER, "left"), Ok(Admission::Accepted));
+        assert_eq!(right.admit(OWNER, "right"), Ok(Admission::Accepted));
+        let (left_ticket, left_payload) = left.take_sink().unwrap();
+        let (right_ticket, right_payload) = right.take_sink().unwrap();
+        assert_eq!(left_payload, "left");
+        assert_eq!(right_payload, "right");
+
+        let left_before = left.accounting();
+        let right_before = right.accounting();
+        assert_eq!(right.finish_sink(left_ticket, true), Err(Error::Stale));
+        assert_eq!(left.finish_sink(right_ticket, true), Err(Error::Stale));
+        assert_eq!(left.accounting(), left_before);
+        assert_eq!(right.accounting(), right_before);
+
+        assert_eq!(left.finish_sink(left_ticket, true), Ok(()));
+        assert_eq!(right.finish_sink(right_ticket, true), Ok(()));
+        assert!(left.drained());
+        assert!(right.drained());
+    }
+}
