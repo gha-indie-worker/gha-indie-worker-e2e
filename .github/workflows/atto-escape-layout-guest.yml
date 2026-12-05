@@ -1,0 +1,61 @@
+name: Atto escape stack and guest differential
+on:
+  push:
+    branches: [ci/atto-escape-layout-798-and-guest-1449-20261205]
+permissions:
+  contents: read
+jobs:
+  forge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cxx: [g++, clang++]
+    steps:
+      - name: Exact source and compiler receipt
+        run: |
+          set -euo pipefail
+          git init forge
+          git -C forge fetch --depth=1 https://github.com/atto-lang/atto-source.forge.git 6325ff496c83b9f08e56bf64d46b771eeb2c0b65
+          git -C forge checkout --detach FETCH_HEAD
+          test "$(git -C forge rev-parse HEAD)" = 6325ff496c83b9f08e56bf64d46b771eeb2c0b65
+          test "$(git -C forge rev-parse HEAD^{tree})" = c6d834d0c14e83f07d5fb9726df325579f622a6b
+          ${{ matrix.cxx }} --version
+      - name: Native debug and optimized sanitizer regression
+        run: |
+          set -euo pipefail
+          for opt in -O0 -O2; do
+            ${{ matrix.cxx }} -std=c++20 "$opt" -fsanitize=undefined -fno-sanitize-recover=all -I forge forge/verification/escape_analysis_tests.cpp -o "$RUNNER_TEMP/escape"
+            "$RUNNER_TEMP/escape"
+          done
+      - name: Old implementation must fail new mixed-alignment regression
+        run: |
+          set -euo pipefail
+          git -C forge fetch --depth=1 https://github.com/atto-lang/atto-source.forge.git e82ad80c066692501b989e7a521a2b8f30a3e4a7
+          mkdir -p "$RUNNER_TEMP/old/compiler"
+          git -C forge show e82ad80c066692501b989e7a521a2b8f30a3e4a7:compiler/escape_analysis.hpp > "$RUNNER_TEMP/old/compiler/escape_analysis.hpp"
+          ${{ matrix.cxx }} -std=c++20 -O2 -I "$RUNNER_TEMP/old" forge/verification/escape_analysis_tests.cpp -o "$RUNNER_TEMP/old-escape"
+          if "$RUNNER_TEMP/old-escape" > "$RUNNER_TEMP/negative" 2>&1; then exit 1; fi
+          grep -Fx 'mixed alignment padding' "$RUNNER_TEMP/negative"
+      - name: Independent finite layout reference
+        run: node forge/verification/escape_stack_layout_reference.mjs
+  rust-guest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Exact public source
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git 3c1f8d2a2cb84e3913b1578694c60e9cf01d263a
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = 3c1f8d2a2cb84e3913b1578694c60e9cf01d263a
+          test "$(git -C compiler rev-parse HEAD^{tree})" = e9ff7b2525c91f1b2dd6bd52311ce1805e35360d
+      - name: Actual compiled guest and evidence replay
+        working-directory: compiler
+        run: |
+          set -euo pipefail
+          cargo build --locked --bin attoc
+          cargo test --locked --test escape_new_site_seed --test allocation_census
+          node tests/allocation-census-capacity.mjs target/debug/attoc
