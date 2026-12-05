@@ -1,0 +1,37 @@
+name: Exact Java ownership declaration identity
+on:
+  push:
+    branches: ['ci/java-3187-formal-identity-20261205']
+permissions:
+  contents: read
+jobs:
+  ownership:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: graalvm/setup-graalvm@27b360dbb857524eaf0b4c4cef364d38e5b4f173
+        with:
+          version: '25.3'
+          java-version: '25'
+          distribution: graalvm
+          github-token: ${{ github.token }}
+      - name: Exact public source and ownership regression
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git 8a9cb805ec782765e7c941d2b7c4389f5b740718
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 8a9cb805ec782765e7c941d2b7c4389f5b740718
+          test "$(git hash-object src/main/java/dev/oreslang/types/OwnershipChecker.java)" = e580c0ecdb631178a0a40aad2c3c886508535f9d
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          mvn -B -ntp -Dtest=OwnershipAndClosureTest -DfailIfNoTests=true test
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root=ET.parse('target/surefire-reports/TEST-dev.oreslang.OwnershipAndClosureTest.xml').getroot()
+          assert all(root.attrib[x]=='0' for x in ['failures','errors','skipped'])
+          assert any(c.attrib['name']=='inferredExclusiveLoanRequiresExplicitMutableActual' for c in root.findall('testcase'))
+          print('JAVA_FORMAL_IDENTITY_PASS tests='+root.attrib['tests'])
+          PY
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
