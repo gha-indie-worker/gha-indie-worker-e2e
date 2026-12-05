@@ -1,0 +1,57 @@
+name: Forge callback phase exact-source alternate qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/forge-callback.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch immutable public Forge source tree anonymously
+        env:
+          SOURCE_HEAD: 'bd3a90689f4131bf852cbdef5af2880a6dad5580'
+          SOURCE_TREE: '466684494e3ffef45ba6341cbbcd60439a6a0611'
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.forge.git "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source write-tree)" = "$SOURCE_TREE"
+          test "$(git -C source hash-object formal/cooperation-callback-commit-v1/model.smt2)" = '4c069d6ab677c17187144d1d6f771b8a5c34f5fe'
+          test "$(git -C source hash-object verification/cooperation_callback_commit_test.cpp)" = 'af0357d6308d555225d86870bd38edf462d09048'
+          test "$(git -C source hash-object runtime/BatchedCooperation.hpp)" = '7cc154b140c82645aa468e5fdb856af6d3f2d4b9'
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Compile and execute 139,582 real Forge host phase cases
+        working-directory: source
+        env:
+          SOURCE_HEAD: 'bd3a90689f4131bf852cbdef5af2880a6dad5580'
+          SOURCE_TREE: '466684494e3ffef45ba6341cbbcd60439a6a0611'
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -DNDEBUG -Wall -Wextra -Werror -I. verification/cooperation_callback_commit_test.cpp -o "$RUNNER_TEMP/cooperation-test"
+          "$RUNNER_TEMP/cooperation-test" | tee "$RUNNER_TEMP/callback-host.log"
+          grep -Fx 'CALLBACK_COMMIT_PASS cases=139582' "$RUNNER_TEMP/callback-host.log"
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Execute exact abstract callback SMT contract
+        working-directory: source
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          timeout 60s z3 -smt2 formal/cooperation-callback-commit-v1/model.smt2 > "$RUNNER_TEMP/callback.log" 2> "$RUNNER_TEMP/callback.err"
+          test ! -s "$RUNNER_TEMP/callback.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat sat | diff - "$RUNNER_TEMP/callback.log"
+          echo 'FORGE_CALLBACK_COMMIT_PROOF_PASS obligations=7 controls=6'
+          test "$(git rev-parse HEAD)" = 'bd3a90689f4131bf852cbdef5af2880a6dad5580'
+          test "$(git write-tree)" = '466684494e3ffef45ba6341cbbcd60439a6a0611'
+          test -z "$(git status --porcelain --untracked-files=all)"
