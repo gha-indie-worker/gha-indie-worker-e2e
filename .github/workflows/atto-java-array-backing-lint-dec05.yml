@@ -1,0 +1,38 @@
+name: Atto Java array backing corrected lint
+on:
+  push:
+    branches: ['ci/atto-java-array-backing-lint-dec05']
+permissions:
+  contents: read
+jobs:
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public Java qualification
+        env:
+          EXPECTED_HEAD: c73b36270e451d29770e0718c166d4889cf0334c
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')" = 316cf61e29f7dc42355d9d99633d376d560cac5c
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')" = 5dc8f513ec1bfff83cafecd74d692140fc8ac628
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/GrowingArrayBackingV1.java')" = 8bec25da51bbfdb70aa1d99b90e3974eff7e6b12
+          test "$(git hash-object 'verification/growing-array-backing/GrowingArrayBackingCheck.java')" = 8f26e8ac7005e8e4d983db2a02ed8a5a2a7ce69b
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          j=/usr/lib/jvm/java-21-openjdk-amd64/bin
+          "$j/javac" --enable-preview --release 21 -Xlint:all,-preview -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java src/main/java/dev/atto/runtime/memory/GrowingArrayBackingV1.java verification/growing-array-backing/GrowingArrayBackingCheck.java
+          for mode in tiered interpreted; do
+           flags=()
+           if [ "$mode" = interpreted ]; then flags=(-Xint); fi
+           "$j/java" --enable-preview "${flags[@]}" -cp "$RUNNER_TEMP/classes" dev.atto.runtime.memory.GrowingArrayBackingCheck | tee "$RUNNER_TEMP/$mode.out"
+           grep -Fx 'MANAGED_ARRAY_BACKING_PASS cases=482 adds=2752 denials=482 foreign=964' "$RUNNER_TEMP/$mode.out"
+          done
