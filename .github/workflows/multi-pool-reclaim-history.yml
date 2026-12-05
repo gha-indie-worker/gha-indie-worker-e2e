@@ -1,0 +1,45 @@
+name: Actual multi-pool reclaim history
+on:
+  pull_request:
+    paths: ['verification/multi-pool-actual-refinement-v1/loom_reclaim_history.rs', '.github/workflows/multi-pool-reclaim-history.yml']
+  push:
+    branches: [main]
+    paths: ['verification/multi-pool-actual-refinement-v1/loom_reclaim_history.rs', '.github/workflows/multi-pool-reclaim-history.yml']
+permissions:
+  contents: read
+jobs:
+  reclaim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact public pinned source and locked Loom replay
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          work="$(mktemp -d "$RUNNER_TEMP/atto-reclaim.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          revision=b6e65c810239729e8075897a87e378d4fd758409
+          stage() {
+            local path="$1" blob="$2"
+            mkdir -p "$work/$(dirname "$path")"
+            curl --proto '=https' --fail --silent --show-error --location --retry 2 --max-time 45 "https://raw.githubusercontent.com/atto-lang/atto-source.rs/$revision/$path" -o "$work/$path"
+            test "$(git hash-object "$work/$path")" = "$blob"
+          }
+          stage src/multi_pool_reservation_ledger_v1.rs a49463e0de0453c58026a7f1129699e468a12c76
+          stage verification/multi-pool-ledger-loom/Cargo.toml d4abc77e2276066966211b7055273ead964778c4
+          stage verification/multi-pool-ledger-loom/Cargo.lock 83ae342f0f2c344937aee843cf8b8e3098fff360
+          mkdir -p "$work/verification/multi-pool-ledger-loom/tests"
+          cp verification/multi-pool-actual-refinement-v1/loom_reclaim_history.rs "$work/verification/multi-pool-ledger-loom/tests/reclaim_history.rs"
+          test "$(git hash-object "$work/verification/multi-pool-ledger-loom/tests/reclaim_history.rs")" = "$(git rev-parse HEAD:verification/multi-pool-actual-refinement-v1/loom_reclaim_history.rs)"
+          unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+          export CARGO_TARGET_DIR="$work/target"
+          timeout 180s cargo test --locked --manifest-path "$work/verification/multi-pool-ledger-loom/Cargo.toml" --test reclaim_history -- --nocapture | tee "$work/receipt"
+          grep -F '3 passed; 0 failed; 0 ignored' "$work/receipt"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo ACTUAL_BOUNDED_LOOM_RECLAIM_PASS
