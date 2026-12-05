@@ -1,0 +1,28 @@
+name: Exact public live successor cleanup
+on:
+  pull_request:
+    paths: ['.github/workflows/qualify-live-successor-and-managed-array-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Full pinned compiler and emitted guest
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git d0b85225e284ca09835b341388229fa7a249149e
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'd0b85225e284ca09835b341388229fa7a249149e'
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object tests/task_cleanup_live_successors.rs)" = 9e9be29f44125619d8673fed091312ffce420ca1
+          test "$(git hash-object .github/workflows/task-cleanup-live-successors.yml)" = cdd97dee9c88b1e12aefdc1a583cad44a31b4beb
+          test -z "$(git status --porcelain --untracked-files=all)"
+          cargo test --locked --test task_cleanup_live_successors -- --nocapture | tee "$RUNNER_TEMP/receipt"
+          grep -Fx 'LIVE_SUCCESSOR_CLEANUP_PASS histories=576 reuses=2304 stale=16' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
