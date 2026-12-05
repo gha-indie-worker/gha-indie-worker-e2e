@@ -18,8 +18,8 @@ jobs:
           persist-credentials: false
       - name: Fetch exact public Rust source head and verify complete tree
         env:
-          SOURCE_HEAD: 'b5ac4a560188ca913e02580b771c95b667fb7f34'
-          SOURCE_TREE: 'd9bcea99e1350eb820aa89cb9cc44e35e9e9736e'
+          SOURCE_HEAD: 'aca26da9fbe0cd806acbd02e472f93b0e99f0db9'
+          SOURCE_TREE: '4921bb1c698db8151ecaab5f1f07bd1a6bc44ee0'
         run: |
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0
@@ -34,8 +34,8 @@ jobs:
       - name: Install target and compile the exact slab unit tests
         env:
           TARGET: ${{ matrix.target }}
-          SOURCE_HEAD: 'b5ac4a560188ca913e02580b771c95b667fb7f34'
-          SOURCE_TREE: 'd9bcea99e1350eb820aa89cb9cc44e35e9e9736e'
+          SOURCE_HEAD: 'aca26da9fbe0cd806acbd02e472f93b0e99f0db9'
+          SOURCE_TREE: '4921bb1c698db8151ecaab5f1f07bd1a6bc44ee0'
         run: |
           set -euo pipefail
           if [ "$TARGET" = i686-unknown-linux-gnu ]; then
