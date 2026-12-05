@@ -1,0 +1,118 @@
+name: Exact public next cleanup retirement parity
+on:
+  pull_request:
+    paths: ['.github/workflows/qualify-next-cleanup-retirement.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch entire exact public source revision and execute source test command
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git 58ef53732baf3fef4ffad41b636227324145eef1
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '58ef53732baf3fef4ffad41b636227324145eef1'
+          test "$(git hash-object 'verification/two_reader_retirement.rs')" = 'fe1f5fd5e2085eaefc71531686066622d5462572'
+          test "$(git hash-object '.github/workflows/rs-next-cleanup-retirement.yml')" = '862e9a955e55ccbce0c888d547d71b6dcfac7c7d'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "58ef53732baf3fef4ffad41b636227324145eef1"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/two_reader_retirement.rs -o "$RUNNER_TEMP/rs-two"
+            timeout 120 "$RUNNER_TEMP/rs-two" | tee "$RUNNER_TEMP/rs-$opt"
+            grep -Fx 'RS_TWO_READER_RETIREMENT_PASS cases=256' "$RUNNER_TEMP/rs-$opt"
+          done
+          git diff --exit-code HEAD --
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch entire exact public source revision and execute source test command
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.java.git 706f204ff25a8ec7f23ea54dce16d03f7b7a8137
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '706f204ff25a8ec7f23ea54dce16d03f7b7a8137'
+          test "$(git hash-object 'verification/TwoContinuationConfinedScopeCheck.java')" = '127b24b792f9e480649454db96e31897456a67d8'
+          test "$(git hash-object '.github/workflows/java-next-cleanup-retirement.yml')" = 'f8f8dd7aec38080f81dbe90762de9811bd3e47ad'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "706f204ff25a8ec7f23ea54dce16d03f7b7a8137"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          j=/usr/lib/jvm/java-21-openjdk-amd64/bin
+          "$j/javac" --enable-preview --release 21 -Xlint:all,-preview -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java verification/TwoContinuationConfinedScopeCheck.java
+          for profile in tiered interpreted; do
+            flags=(); if test "$profile" = interpreted; then flags=(-Xint); fi
+            timeout 120 "$j/java" --enable-preview "${flags[@]}" -cp "$RUNNER_TEMP/classes" dev.oreslang.runtime.TwoContinuationConfinedScopeCheck | tee "$RUNNER_TEMP/java-$profile"
+            grep -Fx 'JAVA_TWO_CONFINED_CONTINUATION_PASS cases=192 quarantine=64' "$RUNNER_TEMP/java-$profile"
+          done
+          git diff --exit-code HEAD --
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch entire exact public source revision and execute source test command
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.js.git e0f37e3322a30f66ee80c8273a0b2c2410c7e5b4
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'e0f37e3322a30f66ee80c8273a0b2c2410c7e5b4'
+          test "$(git hash-object 'tests/scheduled-unwind-three-invocations.test.mjs')" = '500ae77096b2278c2b659529ae63426126fd7983'
+          test "$(git hash-object '.github/workflows/js-next-cleanup-retirement.yml')" = '71c46c8f304836a3b783c8de1a8e66455419e957'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "e0f37e3322a30f66ee80c8273a0b2c2410c7e5b4"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          node --test tests/scheduled-unwind-three-invocations.test.mjs | tee "$RUNNER_TEMP/js-receipt"
+          grep -F 'JS_COMPILED_THREE_CLEANUP_PASS histories=12600 operations=126000' "$RUNNER_TEMP/js-receipt"
+          grep -F '# fail 0' "$RUNNER_TEMP/js-receipt"
+          grep -F '# skipped 0' "$RUNNER_TEMP/js-receipt"
+          git diff --exit-code HEAD --
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch entire exact public source revision and execute source test command
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.wasm.git c505d2feb08cfa3077a20b6ba4c58becae1aca2e
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'c505d2feb08cfa3077a20b6ba4c58becae1aca2e'
+          test "$(git hash-object 'scripts/verify-three-frame-cleanup-browser.mjs')" = '057ceb1b50a8f4e3512130ea3a0df1eef6454c10'
+          test "$(git hash-object '.github/workflows/wasm-next-cleanup-retirement.yml')" = 'e80a58f39fd2904f72843cb86d2c0faf4314e0b5'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "c505d2feb08cfa3077a20b6ba4c58becae1aca2e"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/rust-compiler"
+          git -C "$RUNNER_TEMP/rust-compiler" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git 7701f1e4df5800cab027501ac51cdf70af309b37
+          git -C "$RUNNER_TEMP/rust-compiler" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/rust-compiler" rev-parse HEAD)" = 7701f1e4df5800cab027501ac51cdf70af309b37
+          git -C "$RUNNER_TEMP/rust-compiler" log -1 --format='DELEGATED_HEAD_TREE %H %T'
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --manifest-path "$RUNNER_TEMP/rust-compiler/Cargo.toml" --release --lib --target wasm32-unknown-unknown
+          compiler="$RUNNER_TEMP/rust-compiler/target/wasm32-unknown-unknown/release/atto_compiler.wasm"
+          digest=$(sha256sum "$compiler" | cut -d' ' -f1)
+          node scripts/verify-three-frame-cleanup-browser.mjs "$compiler" "$digest" | tee "$RUNNER_TEMP/wasm-receipt"
+          grep -Fx 'BROWSER_COMPILER_THREE_FRAME_CLEANUP_PASS histories=18162 operations=153042 reuses=54486 stale=16' "$RUNNER_TEMP/wasm-receipt"
+          git diff --exit-code HEAD --
