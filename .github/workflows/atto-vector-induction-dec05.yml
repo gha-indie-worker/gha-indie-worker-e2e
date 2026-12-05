@@ -1,0 +1,53 @@
+name: Atto physical vector induction exact public source
+on:
+  push:
+    branches: ['ci/atto-vector-induction-dec05']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact public proof and run all controls
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 40cbfcd40076e91f82f3b4ae45212f156d3b221c
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 40cbfcd40076e91f82f3b4ae45212f156d3b221c
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/MultiPoolPhysicalPhaseInduction.smt2)" = ac70bef158a6195ccfaeadf121a362b1878eaaed
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/MultiPoolPhysicalPhaseInduction.smt2','utf8');
+          function run(input) {
+            const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+            assert.equal(r.status,0);assert.equal(r.stderr,'');
+            const outcomes=r.stdout.trim().split(/\r?\n/);
+            assert.equal(outcomes.length,19);
+            assert(outcomes.every(x=>x==='sat'||x==='unsat'));
+            return outcomes;
+          }
+          assert.deepEqual(run(s),[...Array(13).fill('unsat'),...Array(6).fill('sat')]);
+          const mutants=[
+            ['(and active (= h gen))','(and active true)',3],
+            ['(< gen M) (or select0 select1)','true (or select0 select1)',1],
+            ['authentic (complete p0) (complete p1)','authentic true (complete p1)',4],
+            ['(= op 4) (= p 3)','(= op 4) (= p 2)',12],
+            ['(= op 0) (not closed) (not active)','(= op 0) true (not active)',8],
+            ['(ite refund 0 n1)','(ite refund 1 n1)',9]
+          ];
+          for(const [old,replacement,index] of mutants){
+            assert(s.includes(old));const result=run(s.replace(old,replacement));assert.equal(result[index],'sat');
+            console.log('MUTANT_DETECTED obligation='+String(index+1));
+          }
+          console.log('PHYSICAL_VECTOR_INDUCTION_PASS unsat=13 sat=6 mutations=6');
+          JS
