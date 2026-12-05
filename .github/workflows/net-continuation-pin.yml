@@ -14,8 +14,8 @@ jobs:
           persist-credentials: false
       - name: Fetch immutable public source tree without cross-org credentials
         env:
-          SOURCE_HEAD: '32d5342c5b528aa229c2dc24932efe687431ea47'
-          SOURCE_TREE: '3e084d9f77d79a03df817a8a4e10de85cd256b20'
+          SOURCE_HEAD: '53446e90fc5c9b7ca788c28751b2766654a83b2a'
+          SOURCE_TREE: '266d2f5c905c5ebb7c008ace9e6b31e27e67d347'
         run: |
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0
@@ -29,8 +29,8 @@ jobs:
       - name: Verify exact model, full SMT transcript and eight mutation controls
         working-directory: source
         env:
-          SOURCE_HEAD: '32d5342c5b528aa229c2dc24932efe687431ea47'
-          SOURCE_TREE: '3e084d9f77d79a03df817a8a4e10de85cd256b20'
+          SOURCE_HEAD: '53446e90fc5c9b7ca788c28751b2766654a83b2a'
+          SOURCE_TREE: '266d2f5c905c5ebb7c008ace9e6b31e27e67d347'
         shell: bash
         run: |
           set -euo pipefail
