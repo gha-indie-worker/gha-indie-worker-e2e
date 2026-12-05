@@ -1,0 +1,43 @@
+name: Atto integrated retention and partial graph evidence
+on:
+  push:
+    branches: [ci/atto-retention-integrated-spec-532-20261205]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Exact public integrated compiler
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git ca0429638da8079b329497b0400c6d3aa4f7c877
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = ca0429638da8079b329497b0400c6d3aa4f7c877
+          test "$(git -C compiler rev-parse HEAD^{tree})" = 5f1d961cec615f89e7366ab5779a137b73316bcb
+      - name: Guest and regression checks
+        working-directory: compiler
+        run: |
+          set -euo pipefail
+          cargo test --locked --test escape_new_site_seed --test allocation_census
+          cargo build --locked --bin attoc
+          node tests/escape-new-seed-guest.mjs target/debug/attoc
+          node tests/allocation-census-capacity.mjs target/debug/attoc
+          cargo test --locked --release --test escape_new_site_seed
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Exact public spec
+        run: |
+          set -euo pipefail
+          git init spec
+          git -C spec fetch --depth=1 https://github.com/atto-lang/atto-spec.git 5ee4d89a3f8c51b01a00a909d2bae734a1fae714
+          git -C spec checkout --detach FETCH_HEAD
+          test "$(git -C spec rev-parse HEAD)" = 5ee4d89a3f8c51b01a00a909d2bae734a1fae714
+          test "$(git -C spec rev-parse HEAD^{tree})" = 0588268a7bf59eca7ec263fc71bb446ea820808a
+          cd spec
+          node formal/escape-partial-positive-reference-v1.mjs
+          node formal/escape-multi-edit-reference-v1.mjs
