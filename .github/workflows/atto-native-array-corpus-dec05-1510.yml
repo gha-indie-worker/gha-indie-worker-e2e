@@ -1,0 +1,46 @@
+name: Atto native compiled Array corpus
+on:
+  push:
+    branches: ['ci/atto-native-array-corpus-dec05-1510']
+permissions:
+  contents: read
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Exact public merged native compilers and guest execution
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 9d9b4b96f316bfefd5b46e7d849afff921bc3d33
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 9d9b4b96f316bfefd5b46e7d849afff921bc3d33
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'verification/native-host-backed-array-v1/driver.cpp')" = ae0af8193fcca89d3510725d5b10dae23f3c92f7
+          test "$(git hash-object 'verification/native-host-backed-array-v1/qualify.mjs')" = b603373bf2f7aa4e33e70258e8f0cc71234e1c35
+          export GIT_TERMINAL_PROMPT=0
+          fetch_public(){
+            git init -q "$RUNNER_TEMP/$1"
+            git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --no-tags --depth=1 "https://github.com/atto-lang/atto-source.$1.git" "$2"
+            git -C "$RUNNER_TEMP/$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/$1" rev-parse HEAD)" = "$2"
+            git -C "$RUNNER_TEMP/$1" log -1 --format='DEPENDENCY_HEAD_TREE %H %T'
+          }
+          fetch_public llvm 2f0adff39bec44331ca63e31d0af820c4630c61a
+          fetch_public forge 3ee877272d4a4126382302861963a88bcaa6e0dd
+          fetch_public cranelift 9a0ec0fe47fa4f6af10035879341743dd176371d
+          test "$(git hash-object "$RUNNER_TEMP/llvm/src/sequence_index_guest.rs")" = 5e7a9d66cbb9b16f196ba3cb72d52e819b7fdb66
+          test "$(git hash-object "$RUNNER_TEMP/forge/compiler/growing_array_native.hpp")" = 8dabdb99573ee1abb287d3c775fcbc6d84dc8f55
+          test "$(git hash-object "$RUNNER_TEMP/cranelift/src/sequence_native.rs")" = 950b6b862607cda2d88a3a901eb4e00224e27f16
+          inc="$RUNNER_TEMP/llvm/src/main/cpp/oreslang/runtime"
+          test "$(git hash-object "$inc/MultiPoolReservationLedgerV1.hpp")" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object "$inc/MultiPoolScopedAllocationV1.hpp")" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          cargo build --locked --manifest-path "$RUNNER_TEMP/llvm/Cargo.toml" --bin atto-llvm
+          cargo build --locked --manifest-path "$RUNNER_TEMP/cranelift/Cargo.toml" --bin orescranelift
+          cmake -S "$RUNNER_TEMP/forge" -B "$RUNNER_TEMP/forge-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/forge-build" --target oresforge -j2
+          node verification/native-host-backed-array-v1/qualify.mjs "$RUNNER_TEMP/llvm/target/debug/atto-llvm" "$RUNNER_TEMP/forge-build/oresforge" "$RUNNER_TEMP/cranelift/target/debug/orescranelift" "$inc" | tee "$RUNNER_TEMP/corpus"
+          grep -Fx 'NATIVE_ARRAY_CORPUS_PASS programs=96 invocations=6912' "$RUNNER_TEMP/corpus"
