@@ -1,0 +1,136 @@
+name: Atto native managed continuation backing
+on:
+  push:
+    branches: ['ci/atto-continuation-native-dec05-1612']
+permissions:
+  contents: read
+jobs:
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public native continuation backing qualification
+        env:
+          EXPECTED_HEAD: 0493f9e5f6e77fd19ce1761b1b6e5d723a02a13c
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.llvm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/main/cpp/oreslang/runtime/ContinuationBackingV1.hpp')" = 40fb215f6630dd183422660f2aa6c212113081f9
+          test "$(git hash-object 'src/main/cpp/oreslang/runtime/MultiPoolScopedAllocationV1.hpp')" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object 'src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp')" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object 'verification/continuation_backing_v1.cpp')" = def601e68f3d880204953ce1d56f5d92615f8667
+          for c in g++ clang++; do
+           for opt in 0 2; do
+            "$c" -std=c++20 -O"$opt" -Wall -Wextra -Werror -pthread -Isrc/main/cpp/oreslang/runtime verification/continuation_backing_v1.cpp -o "$RUNNER_TEMP/driver"
+            timeout 90s "$RUNNER_TEMP/driver" | tee "$RUNNER_TEMP/result"
+            grep -Fx 'CPP_CONTINUATION_BACKING_PASS histories=256 cancelled=128 resumed=128 borrow_pairs=256 owner_drop=256 frees=1536' "$RUNNER_TEMP/result"
+           done
+          done
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/main/cpp/oreslang/runtime verification/continuation_backing_v1.cpp -o "$RUNNER_TEMP/san"
+          timeout 90s "$RUNNER_TEMP/san" | tee "$RUNNER_TEMP/result"
+          grep -Fx 'CPP_CONTINUATION_BACKING_PASS histories=256 cancelled=128 resumed=128 borrow_pairs=256 owner_drop=256 frees=1536' "$RUNNER_TEMP/result"
+
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public native continuation backing qualification
+        env:
+          EXPECTED_HEAD: 2af12d98a8de97418dd0646eb2f6417429a234c2
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.forge.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/ContinuationBackingV1.hpp')" = 40fb215f6630dd183422660f2aa6c212113081f9
+          test "$(git hash-object 'runtime/MultiPoolScopedAllocationV1.hpp')" = ef24c41f1b1bae1f0f8bae1050bd70ff4cd3257e
+          test "$(git hash-object 'runtime/MultiPoolReservationLedgerV1.hpp')" = 88677b213ef1f0fde8b7924d93df7208a49593d5
+          test "$(git hash-object 'verification/continuation_backing_v1.cpp')" = def601e68f3d880204953ce1d56f5d92615f8667
+          for c in g++ clang++; do
+           for opt in 0 2; do
+            "$c" -std=c++20 -O"$opt" -Wall -Wextra -Werror -pthread -Iruntime verification/continuation_backing_v1.cpp -o "$RUNNER_TEMP/driver"
+            timeout 90s "$RUNNER_TEMP/driver" | tee "$RUNNER_TEMP/result"
+            grep -Fx 'CPP_CONTINUATION_BACKING_PASS histories=256 cancelled=128 resumed=128 borrow_pairs=256 owner_drop=256 frees=1536' "$RUNNER_TEMP/result"
+           done
+          done
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -Iruntime verification/continuation_backing_v1.cpp -o "$RUNNER_TEMP/san"
+          timeout 90s "$RUNNER_TEMP/san" | tee "$RUNNER_TEMP/result"
+          grep -Fx 'CPP_CONTINUATION_BACKING_PASS histories=256 cancelled=128 resumed=128 borrow_pairs=256 owner_drop=256 frees=1536' "$RUNNER_TEMP/result"
+
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public native continuation backing qualification
+        env:
+          EXPECTED_HEAD: c1b291655faab305486cbefe90c8a8a56e30ceba
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/ContinuationBackingV1.java')" = 58157d2e349582cc88cb40495d3fc4245553dfb9
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')" = 5dc8f513ec1bfff83cafecd74d692140fc8ac628
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')" = 316cf61e29f7dc42355d9d99633d376d560cac5c
+          test "$(git hash-object 'verification/continuation-backing/ContinuationBackingCheck.java')" = c420b3f4cb05f5350666ed6ebb12ea72d598d81f
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          j=/usr/lib/jvm/java-21-openjdk-amd64/bin
+          "$j/javac" --enable-preview --release 21 -Xlint:all,-preview -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/ContinuationBackingV1.java src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java verification/continuation-backing/ContinuationBackingCheck.java
+          for mode in tiered interpreted; do
+           flags=()
+           if [ "$mode" = interpreted ]; then flags=(-Xint); fi
+           "$j/java" --enable-preview "${flags[@]}" -cp "$RUNNER_TEMP/classes" dev.atto.runtime.memory.ContinuationBackingCheck | tee "$RUNNER_TEMP/$mode.out"
+           grep -Fx 'JAVA_CONTINUATION_BACKING_PASS histories=256 cancelled=128 resumed=128 borrow_pairs=256 foreign=768' "$RUNNER_TEMP/$mode.out"
+          done
+
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public native continuation backing qualification
+        env:
+          EXPECTED_HEAD: e6aa787551b316dbb5f9440f4e9cb52bcce25f4e
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.net.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/ContinuationBackingV1.cs')" = 67922be888b1ace7d491a335143d3dd79cfc6b05
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = f621f17901f8f2e268ccf3ae7cd8091b8163b656
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = 2bf695acd00b0e76e3b8f50d23d71efbc15fb246
+          test "$(git hash-object 'verification/ContinuationBacking/Program.cs')" = c7757123ccb2b7baeab6172914744507426b9a47
+          test "$(git hash-object 'verification/ContinuationBacking/ContinuationBacking.csproj')" = bc026abe190c05c1ef20691db41586b79e5a99f1
+          d=verification/ContinuationBacking
+          for mode in Debug Release; do
+           dotnet build "$d/ContinuationBacking.csproj" -c "$mode" --nologo
+           dotnet "$d/bin/$mode/net8.0/ContinuationBacking.dll" | tee "$RUNNER_TEMP/$mode.out"
+           grep -Fx 'NET_CONTINUATION_BACKING_PASS histories=256 cancelled=128 resumed=128 borrow_pairs=256' "$RUNNER_TEMP/$mode.out"
+          done
+          dotnet publish "$d/ContinuationBacking.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          file "$RUNNER_TEMP/native/ContinuationBacking" | grep -F 'ELF 64-bit'
+          "$RUNNER_TEMP/native/ContinuationBacking" | tee "$RUNNER_TEMP/native.out"
+          grep -Fx 'NET_CONTINUATION_BACKING_PASS histories=256 cancelled=128 resumed=128 borrow_pairs=256' "$RUNNER_TEMP/native.out"
+
