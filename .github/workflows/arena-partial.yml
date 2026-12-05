@@ -1,0 +1,45 @@
+name: Actual public WASM arena partial retirement
+on:
+  push:
+    branches: [ci/atto-arena-partial-83f7887]
+permissions:
+  contents: read
+jobs:
+  retry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public tree and maintained retry gate
+        env:
+          EXPECTED_HEAD: 83f7887108f82747ee1e61394d1a59cb1d675845
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/source"
+          git -C "$RUNNER_TEMP/source" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git 83f7887108f82747ee1e61394d1a59cb1d675845
+          git -C "$RUNNER_TEMP/source" checkout --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/source"
+          test "$(git rev-parse HEAD^{tree})" = '2656c37bcae18d9f1896fb701f31c316648132c7'
+          test "$(git hash-object .github/workflows/actor-arena-partial-retirement.yml)" = 'cd322354e13c8074939564190cbe5e5c3100eb75'
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object src/actor-arena.mjs)" = f6ec7328d67a0441bff0284203a950d531cb9d27
+          test "$(git hash-object src/actor-frame-bytes.mjs)" = 38fdf25cd4cbb559ae4f27d2cac6b42735a85150
+          test "$(git hash-object src/multi-pool-reservation-ledger-v1.mjs)" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object verification/formal/ArenaPartialRetirement.smt2)" = a69df523df3eac6cef214bac6d22e6e31964a4d4
+          test "$(git hash-object tests/actor-arena-partial-retirement.test.mjs)" = d437e8d77399d9902b6594d50b3c917be74c6a0e
+          node tests/actor-arena-partial-retirement.test.mjs | tee "$RUNNER_TEMP/retry.log"
+          grep -Fx 'ARENA_PARTIAL_RETRY_PASS rounds=64 root_failures=32 stack_failures=32' "$RUNNER_TEMP/retry.log"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {execFileSync} from 'node:child_process';
+          const s=fs.readFileSync('verification/formal/ArenaPartialRetirement.smt2','utf8');
+          const solve=x=>execFileSync('z3',['-in'],{input:x,encoding:'utf8',timeout:60000}).trim().split(/\r?\n/);
+          assert.deepEqual(solve(s),[...Array(12).fill('unsat'),...Array(5).fill('sat')]);
+          for(const [a,b,q] of [['(= op 2) closed (= pins 0)','(= op 2) (= pins 0)',2],['(= op 2) closed (= pins 0)','(= op 2) closed',3],['(= phase 2) ack_ok','(or (= phase 1) (= phase 2)) ack_ok',4],['(= phase 2) ack_ok','(= phase 2)',5],['(ite (= target 1) np a)','np',6],['(or closed (= op 0))','(= op 0)',7],['(= phase 1) scrub_ok','(= phase 1)',8]]){
+            assert.equal(s.split(a).length,2);const r=solve(s.replace(a,b));assert.equal(r.length,17);assert.equal(r[q-1],'sat');console.log('DETECTED',q);
+          }
+          console.log('ARENA_PARTIAL_PROOF_PASS unsat=12 sat=5 mutants=7');
+          JS
