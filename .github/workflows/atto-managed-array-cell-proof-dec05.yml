@@ -1,0 +1,54 @@
+name: Atto managed cell refinement proof
+on:
+  push:
+    branches: ['ci/atto-managed-array-cell-proof-dec05']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public tracked-cell and byte refinement
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 96fbbd78ec426d2e786787bf265892df0af2b8ff
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 96fbbd78ec426d2e786787bf265892df0af2b8ff
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/ManagedArrayCellRefinement.smt2)" = 657485df2a12e5b61ac102cc5a747cd057300c48
+          export GIT_TERMINAL_PROMPT=0
+          fetch_source(){
+            git init -q "$RUNNER_TEMP/$1"
+            git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --depth=1 --no-tags "https://github.com/atto-lang/atto-source.$1.git" "$2"
+            test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$2"
+            git -C "$RUNNER_TEMP/$1" show "FETCH_HEAD:$3" > "$RUNNER_TEMP/$1-source"
+            test "$(git hash-object "$RUNNER_TEMP/$1-source")" = "$4"
+          }
+          fetch_source java 0f3c97534e7cdabe49051896b336b279e55fe297 src/main/java/dev/atto/runtime/memory/GrowingArrayBackingV1.java 8bec25da51bbfdb70aa1d99b90e3974eff7e6b12
+          fetch_source net 59069d8dd332a69c2da57b6fcf0b201681653439 runtime/Ores.Net.Runtime/GrowingArrayBackingV1.cs 5489148dd71225b3c432da365b148eddcbac23f6
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/ManagedArrayCellRefinement.smt2','utf8');
+          function run(input){
+           const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+           assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');
+           const o=r.stdout.trim().split(/\r?\n/);assert.equal(o.length,17);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(12).fill('unsat'),...Array(5).fill('sat')]);
+          const mutants=[
+           ['(store (store mem (dst j) (select mem (old j))) (old j) (_ bv0 64))','(store mem (dst j) (select mem (old j)))',1],
+           ['(store (store mem (dst j) (select mem (old j))) (old j) (_ bv0 64))','(store (store mem (dst j) (_ bv0 64)) (old j) (_ bv0 64))',2],
+           ['(bvadd used i)','(bvadd base i)',4],
+           ['(bvlshr value shift)','(bvlshr value (_ bv0 64))',8],
+           ['((_ zero_extend 56) byte)','((_ sign_extend 56) byte)',8],
+           ['(bvor acc (bvshl ((_ zero_extend 56) byte) shift))','(bvshl ((_ zero_extend 56) byte) shift)',8]
+          ];
+          for(const [from,to,i] of mutants){assert(s.includes(from));assert.equal(run(s.replace(from,to))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('MANAGED_CELL_REFINEMENT_PASS unsat=12 sat=5 mutations=6');
+          JS
