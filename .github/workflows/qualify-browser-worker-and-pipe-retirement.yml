@@ -1,0 +1,73 @@
+name: Exact public browser Worker and pipe retirement
+on:
+  pull_request:
+    paths: ['.github/workflows/qualify-browser-worker-and-pipe-retirement.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact full public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.wasm.git 5dccbf8b44097b65bf5330a07d4c0b9024a443ea
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '5dccbf8b44097b65bf5330a07d4c0b9024a443ea'
+          test "$(git hash-object 'scripts/verify-live-successor-chromium.mjs')" = '73e09b47561b7929178583ad79fe634deeb71f97'
+          test "$(git hash-object '.github/workflows/wasm-live-successor-chromium.yml')" = '896fc7caacc028e6575f8e77ea8ae5f9299b8e7b'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "5dccbf8b44097b65bf5330a07d4c0b9024a443ea"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/rust-compiler"
+          git -C "$RUNNER_TEMP/rust-compiler" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git c5bce7f18ff2a2afadd1d6b96de3098ceb9174dc
+          git -C "$RUNNER_TEMP/rust-compiler" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/rust-compiler" rev-parse HEAD)" = c5bce7f18ff2a2afadd1d6b96de3098ceb9174dc
+          git -C "$RUNNER_TEMP/rust-compiler" log -1 --format='DELEGATED_HEAD_TREE %H %T'
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --manifest-path "$RUNNER_TEMP/rust-compiler/Cargo.toml" --release --lib --target wasm32-unknown-unknown
+          compiler="$RUNNER_TEMP/rust-compiler/target/wasm32-unknown-unknown/release/atto_compiler.wasm"
+          digest=$(sha256sum "$compiler" | cut -d' ' -f1)
+          node scripts/verify-live-successor-cleanup-browser.mjs "$compiler" "$digest" | tee "$RUNNER_TEMP/wasm-receipt"
+          grep -Fx 'BROWSER_LIVE_SUCCESSOR_CLEANUP_PASS histories=576 reuses=2304 stale=16' "$RUNNER_TEMP/wasm-receipt"
+          test "$(git hash-object 'scripts/verify-live-successor-cleanup-browser.mjs')" = '87a390d0acf0180f55ecd553b26100cfaf668db7'
+          npm install --prefix "$RUNNER_TEMP/browser-tools" --ignore-scripts --no-audit --no-fund playwright@1.55.0
+          chrome=$(command -v google-chrome || command -v chromium)
+          test -n "$chrome"
+          node 'scripts/verify-live-successor-chromium.mjs' "$compiler" "$digest" "$RUNNER_TEMP/browser-tools/node_modules/playwright/index.mjs" "$chrome" | tee "$RUNNER_TEMP/chromium-receipt"
+          grep -Fx 'CHROMIUM_WORKER_LIVE_SUCCESSOR_PASS histories=576 reuses=2304 stale=16' "$RUNNER_TEMP/chromium-receipt"
+          git diff --exit-code HEAD --
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact full public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.net.git f23bdcbaffae7e894c008054698e0da4c7d18de6
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'f23bdcbaffae7e894c008054698e0da4c7d18de6'
+          test "$(git hash-object 'verification/Ores.Net.Tests/ActorArenaExternalCompletionSelfTest.cs')" = '3e6e70c8c327f309c52f4192637146ff125e13a9'
+          test "$(git hash-object '.github/workflows/net-actual-pipe-retirement.yml')" = 'f2af18cab6c475c7e29a1ce9c86351c26e0132eb'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f23bdcbaffae7e894c008054698e0da4c7d18de6"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          dotnet --list-sdks
+          project=verification/Ores.Net.ActorExternalCompletionProbe/Ores.Net.ActorExternalCompletionProbe.csproj
+          dotnet publish "$project" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          file "$RUNNER_TEMP/native/Ores.Net.ActorExternalCompletionProbe" | grep -F 'ELF 64-bit'
+          timeout 180 "$RUNNER_TEMP/native/Ores.Net.ActorExternalCompletionProbe" | tee "$RUNNER_TEMP/pipe"
+          grep -Fx 'ATTO_NET_PIPE_PHYSICAL_COMPLETION_PASS cycles=32 data=16 eof=16' "$RUNNER_TEMP/pipe"
+          grep -Fx 'ATTO_NET_EXTERNAL_COMPLETION_PIN_BEFORE_START_PASS' "$RUNNER_TEMP/pipe"
+          git diff --exit-code HEAD --
