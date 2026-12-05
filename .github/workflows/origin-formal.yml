@@ -1,0 +1,21 @@
+name: Atto origin barrier reference
+on:
+  push:
+    branches: [ci/atto-origin-formal-533-20261205]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Exact public spec and bounded replay
+        run: |
+          set -euo pipefail
+          git init spec
+          git -C spec fetch --depth=1 https://github.com/atto-lang/atto-spec.git 83b52308be980c9bf25140df0ab01d7df44e1b69
+          git -C spec checkout --detach FETCH_HEAD
+          test "$(git -C spec rev-parse HEAD)" = 83b52308be980c9bf25140df0ab01d7df44e1b69
+          test "$(git -C spec rev-parse HEAD^{tree})" = 025c33d25e209ba2bda73a80abb3df28ca72d45a
+          node spec/formal/escape-origin-barrier-reference-v1.mjs
+          node spec/formal/escape-partial-positive-reference-v1.mjs
