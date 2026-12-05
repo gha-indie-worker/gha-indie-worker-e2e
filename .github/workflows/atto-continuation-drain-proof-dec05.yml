@@ -1,0 +1,56 @@
+name: Atto continuation owned backing drain proof
+on:
+  push:
+    branches: ['ci/atto-continuation-drain-proof-dec05']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public source and solver qualification
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git 63a362f2befe8b28a61dd3857bf7032f0ec772b4
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 63a362f2befe8b28a61dd3857bf7032f0ec772b4
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/ContinuationOwnedBackingDrain.smt2)" = 9f606aee9f930f366c9c41fa45efcb9d2faa9158
+          export GIT_TERMINAL_PROMPT=0
+          fetch_source(){
+           git init -q "$RUNNER_TEMP/$1"
+           git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --depth=1 --no-tags "https://github.com/atto-lang/atto-source.$1.git" "$2"
+           test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$2"
+           git -C "$RUNNER_TEMP/$1" show "FETCH_HEAD:$3" > "$RUNNER_TEMP/$1-source"
+           test "$(git hash-object "$RUNNER_TEMP/$1-source")" = "$4"
+          }
+          fetch_source js aa516e3226f960175a1a913400b1def4f0560f36 src/continuation-backing-v1.mjs 69ce85103a12d884a4638384abfeebcf70c3036d
+          fetch_source wasm f1694367594c30d6f80a1a6b2cfef7919b99c104 src/continuation-backing-v1.mjs 69ce85103a12d884a4638384abfeebcf70c3036d
+          fetch_source rs 8e176e79ca6467c9bd1c875e536561807a7f7f37 src/continuation_backing_v1.rs dc95ec524d794727c8cf81215c370a03d9999a88
+          fetch_source cranelift caab801f02da1e9d54575f8383f181a38329cf3e src/continuation_backing_v1.rs dc95ec524d794727c8cf81215c370a03d9999a88
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/ContinuationOwnedBackingDrain.smt2','utf8');
+          function run(input){
+           const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+           assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');
+           const o=r.stdout.trim().split(/\r?\n/);assert.equal(o.length,18);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          const mutants=[
+           ['(not stopped) (not writer) (< readers 4096)','(not writer) (< readers 4096)',1],
+           ['(not stopped) (not writer) (= readers 0)','(not stopped) (not writer)',2],
+           ['(= phase 0) stopped (= readers 0) (not writer)','(= phase 0) stopped',3],
+           ['(= op 6) (= phase 1)','(= op 6) (= phase 0)',4],
+           ['(and charge (not refund))','(and charge (not refund) (not stop-in))',5],
+           ['(and charge (not refund))','(and charge (not refund) (not read-out))',6]
+          ];
+          for(const [a,b,i] of mutants){assert.equal(s.split(a).length,2);assert.equal(run(s.replace(a,b))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('CONTINUATION_DRAIN_PROOF_PASS unsat=12 sat=6 mutations=6');
+          JS
