@@ -1,0 +1,59 @@
+name: Exact public final-generation ledger tests
+on:
+  push:
+    branches: ['ci/multi-pool-final-generation-20261205']
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact source and execute trace and final-generation mutation controls
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git 33791356c2c8c8966ab885adcc2d0374c1d49b60
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 33791356c2c8c8966ab885adcc2d0374c1d49b60
+          test "$(git hash-object .github/workflows/multi-pool-ledger-v1.yml)" = 355bd46756545ce62f678abded87a11353ed6dbf
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "33791356c2c8c8966ab885adcc2d0374c1d49b60"
+          test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/actual"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          node tests/multi-pool-retirement-boundary.mjs src/multi-pool-reservation-ledger-v1.mjs
+          echo MULTIPOOL_JS_PASS histories=164100 transitions=664600
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact source and execute trace and final-generation mutation controls
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git 6145d74da334fd1cff0b8b3a24f43bbb3c12bacb
+          git -C source checkout --detach FETCH_HEAD
+          cd source
+          test "$(git rev-parse HEAD)" = 6145d74da334fd1cff0b8b3a24f43bbb3c12bacb
+          test "$(git hash-object .github/workflows/multi-pool-ledger-v1.yml)" = 355bd46756545ce62f678abded87a11353ed6dbf
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "6145d74da334fd1cff0b8b3a24f43bbb3c12bacb"
+          test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/actual"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          node tests/multi-pool-retirement-boundary.mjs src/multi-pool-reservation-ledger-v1.mjs
+          echo MULTIPOOL_JS_PASS histories=164100 transitions=664600
+          git diff --exit-code HEAD --
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
