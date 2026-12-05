@@ -1,0 +1,86 @@
+name: Public transactional task ownership suite
+on:
+  push:
+    branches: ['ci/public-task-ownership-1670-20261205']
+permissions:
+  contents: read
+jobs:
+  actual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact public source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object src/main/cpp/oreslang/runtime/TaskCancellation.hpp)" = b0e3e51d081e7c476f8f62bc665ac342e60768aa
+          test "$(git hash-object tests/native_task_cancellation_test.cpp)" = 047cc419ab3aef0ce4c503b3936a0570e4e31294
+          echo 'PUBLIC_MODULE_ONLY source=atto-lang/atto-source.llvm head=e0a878c4d77456e44c401855fda4446467ca9178 tree=1f3ed127b7cb97f98a8e91fcd85cd20b1cba4902'
+          git log -1 --format='CARRIER %H %T'
+      - name: Actual native debug optimized and sanitizer suites
+        env:
+          CXX: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          for mode in debug optimized asan-ubsan; do
+            case "$mode" in
+              debug) flags=(-O0);;
+              optimized) flags=(-O2);;
+              asan-ubsan) flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie);;
+            esac
+            "$CXX" -std=c++17 -Wall -Wextra -Werror -pthread "${flags[@]}" -Isrc/main/cpp tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/candidate"
+            timeout 90s "$RUNNER_TEMP/candidate"
+            echo "OWNERSHIP_ATOMIC_PASS $CXX $mode"
+          done
+      - name: Require rollback and source-ownership mutation detection
+        env:
+          CXX: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          for mode in leak-lifetime detach-source; do
+            mkdir -p "$RUNNER_TEMP/$mode/oreslang/runtime"
+            MODE="$mode" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          s=Path('src/main/cpp/oreslang/runtime/TaskCancellation.hpp').read_text()
+          mode=os.environ['MODE']
+          if mode=='leak-lifetime':
+              a='            parent->lifetime_children_.erase(lifetime.first);'
+              assert s.count(a)==1
+              s=s.replace(a,'            // mutant: omit rollback')
+          else:
+              a='            insert_child_relationships_locked(new_owner, self, true);\n            current_owner->children_.erase(this);'
+              assert s.count(a)==1
+              s=s.replace(a,'            current_owner->children_.erase(this);\n            insert_child_relationships_locked(new_owner, self, true);')
+          (Path(os.environ['RUNNER_TEMP'])/mode/'oreslang/runtime/TaskCancellation.hpp').write_text(s)
+          PY
+            "$CXX" -std=c++17 -O2 -Wall -Wextra -Werror -pthread -I"$RUNNER_TEMP/$mode" tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/mutant"
+            ulimit -c 0
+            set +e
+            timeout 60s "$RUNNER_TEMP/mutant" > "$RUNNER_TEMP/mutation.log" 2>&1
+            rc=$?
+            set -e
+            cat "$RUNNER_TEMP/mutation.log"
+            test "$rc" = 134
+            if [ "$mode" = leak-lifetime ]; then
+              grep -F 'cannot retire authority with live children' "$RUNNER_TEMP/mutation.log"
+            else
+              grep -F 'old_owner->owned_child_count() == 1' "$RUNNER_TEMP/mutation.log"
+            fi
+            echo "OWNERSHIP_MUTATION_DETECTED $CXX $mode"
+          done
+      - name: Actual GCC ThreadSanitizer
+        if: matrix.compiler == 'g++'
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=thread -fno-pie -no-pie -Isrc/main/cpp tests/native_task_cancellation_test.cpp -o "$RUNNER_TEMP/tsan"
+          TSAN_OPTIONS=halt_on_error=1 timeout 90s "$RUNNER_TEMP/tsan"
+          echo 'OWNERSHIP_TSAN_PASS'
+          git diff --exit-code HEAD --

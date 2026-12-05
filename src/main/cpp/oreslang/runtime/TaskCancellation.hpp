@@ -57,18 +57,19 @@ public:
         if (retired_ || child_admission_sealed_)
             throw std::logic_error("cannot spawn from sealed task authority");
 
+        Ptr self = shared_from_this();
         Ptr result(new TaskCancellation());
-        result->lifetime_parent_ = shared_from_this();
-        lifetime_children_.emplace(result.get(), result);
+        // Prepare inherited state before publishing either relationship.
         if (cancelled_) {
+            ownership_preparation_checkpoint();
             result->cancellation_reason_ = cancellation_reason_;
             result->cancelled_ = true;
             result->revocation_complete_ = true;
             result->cancellation_delivery_complete_ = true;
-        } else {
-            result->owner_ = shared_from_this();
-            children_.emplace(result.get(), result);
         }
+        insert_child_relationships_locked(self, result, !cancelled_);
+        result->lifetime_parent_ = self;
+        if (!cancelled_) result->owner_ = self;
         return result;
     }
 
@@ -127,13 +128,15 @@ public:
             }
             if (current_owner == new_owner) return;
 
+            // Both new relationships must be installed before either old
+            // relationship is removed. The graph lock hides staging; failure
+            // rolls back only newly inserted entries and emits no notice.
+            Ptr self = shared_from_this();
+            insert_child_relationships_locked(new_owner, self, true);
             current_owner->children_.erase(this);
-            new_owner->children_[this] = shared_from_this();
             owner_ = new_owner;
-
             notify_previous_owner = detach_lifetime_parent_locked();
             lifetime_parent_ = new_owner;
-            new_owner->lifetime_children_[this] = shared_from_this();
         }
         if (notify_previous_owner) notify_previous_owner();
     }
@@ -339,6 +342,36 @@ private:
 
     TaskCancellation() = default;
 
+    static void ownership_preparation_checkpoint() {
+#ifdef ORESLANG_TASK_CANCELLATION_TESTING
+        auto& remaining = fail_ownership_after();
+        if (remaining == 0) {
+            remaining = -1;
+            throw std::bad_alloc();
+        }
+        if (remaining > 0) --remaining;
+#endif
+    }
+
+    // Caller holds graph_mutex and retains both objects across rollback.
+    // No callbacks or old-relationship changes until both insertions succeed.
+    static void insert_child_relationships_locked(const Ptr& parent, const Ptr& child,
+                                                   bool active_owner) {
+        ownership_preparation_checkpoint();
+        const auto lifetime = parent->lifetime_children_.emplace(child.get(), child);
+        if (!lifetime.second) throw std::logic_error("duplicate lifetime child");
+        try {
+            if (active_owner) {
+                ownership_preparation_checkpoint();
+                if (!parent->children_.emplace(child.get(), child).second)
+                    throw std::logic_error("duplicate owned child");
+            }
+        } catch (...) {
+            parent->lifetime_children_.erase(lifetime.first);
+            throw;
+        }
+    }
+
     Subscription register_hook(std::function<void()> hook, bool revoke) {
         if (!hook) throw std::invalid_argument("cancellation hook is empty");
         auto registration = std::make_shared<Registration>();
@@ -451,6 +484,10 @@ private:
     }
 
 #ifdef ORESLANG_TASK_CANCELLATION_TESTING
+    static int& fail_ownership_after() {
+        static thread_local int remaining = -1;
+        return remaining;
+    }
     static int& fail_batch_after() {
         static thread_local int remaining = -1;
         return remaining;

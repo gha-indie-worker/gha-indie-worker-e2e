@@ -378,6 +378,9 @@ static void invalid_reasons_fail_without_cancelling() {
 
 namespace oreslang::runtime {
 struct TaskCancellationTestAccess {
+    static void fail_ownership_after(int remaining) {
+        TaskCancellation::fail_ownership_after() = remaining;
+    }
     static void fail_batch_after(int remaining) {
         TaskCancellation::fail_batch_after() = remaining;
     }
@@ -607,7 +610,55 @@ static void cancellation_batch_preparation_is_atomic() {
     }
 }
 
+static void ownership_preparation_failure_is_atomic() {
+    using Access = oreslang::runtime::TaskCancellationTestAccess;
+    for (bool cancelled : {false, true}) {
+        for (int fail = 0; fail < 2; ++fail) {
+            auto parent = TaskCancellation::root();
+            if (cancelled) assert(parent->cancel("inherited"));
+            Access::fail_ownership_after(fail);
+            bool rejected = false;
+            try { (void)parent->child(); }
+            catch (const std::bad_alloc&) { rejected = true; }
+            assert(rejected && parent->owned_child_count() == 0);
+            auto child = parent->child();
+            assert(child->is_cancelled() == cancelled);
+            assert(child->cancellation_reason() == (cancelled ? "inherited" : ""));
+            assert(parent->owned_child_count() == (cancelled ? 0u : 1u));
+            child->retire();
+            // A leaked failed child would prevent retirement.
+            parent->retire();
+        }
+    }
+    for (int fail = 0; fail < 2; ++fail) {
+        auto old_owner = TaskCancellation::root();
+        auto new_owner = TaskCancellation::root();
+        auto child = old_owner->child();
+        auto leaf = child->child();
+        unsigned notices = 0, revokes = 0;
+        assert(!old_owner->seal_and_observe_child_quiescence([&] { ++notices; }));
+        child->on_revoke([&] { ++revokes; });
+        Access::fail_ownership_after(fail);
+        bool rejected = false;
+        try { child->adopt_into(new_owner); }
+        catch (const std::bad_alloc&) { rejected = true; }
+        assert(rejected && notices == 0);
+        assert(child->is_owned_by(old_owner));
+        assert(old_owner->owned_child_count() == 1 && new_owner->owned_child_count() == 0);
+        assert(leaf->is_owned_by(child));
+        child->adopt_into(new_owner);
+        assert(child->is_owned_by(new_owner) && notices == 1);
+        assert(old_owner->owned_child_count() == 0 && new_owner->owned_child_count() == 1);
+        assert(old_owner->cancel() && !child->is_cancelled());
+        assert(new_owner->cancel() && child->is_cancelled() && leaf->is_cancelled());
+        assert(revokes == 1);
+        leaf->retire(); child->retire(); new_owner->retire(); old_owner->retire();
+        assert(notices == 1);
+    }
+}
+
 int main() {
+    ownership_preparation_failure_is_atomic();
     cancellation_batch_preparation_is_atomic();
     dispatch_preparation_failure_is_atomic();
     immediate_callback_lifetime_retirement_barrier();
