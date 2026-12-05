@@ -1,0 +1,52 @@
+name: Atto growing Array imported page address proof
+on:
+  push:
+    branches: ['ci/atto-growing-array-address-dec05']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public source and solver qualification
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git a9fc9464a661e20352ca754f49134c04b3d3ffdc
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = a9fc9464a661e20352ca754f49134c04b3d3ffdc
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/GrowingArrayImportedPageAddress.smt2)" = e2ba15f7d5c65d0d13a9fb6da65a109a7b7ab588
+          git init -q "$RUNNER_TEMP/compiler"
+          GIT_TERMINAL_PROMPT=0 git -C "$RUNNER_TEMP/compiler" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.rs.git 281df5474027c203a9cb8d7f74f7606ee85cca5e
+          test "$(git -C "$RUNNER_TEMP/compiler" rev-parse FETCH_HEAD)" = 281df5474027c203a9cb8d7f74f7606ee85cca5e
+          git -C "$RUNNER_TEMP/compiler" show FETCH_HEAD:src/sequence_index_guest.rs > "$RUNNER_TEMP/emitter.rs"
+          test "$(git hash-object "$RUNNER_TEMP/emitter.rs")" = c6957771ba5ce4da75f66ebe9bc30792bba59ca2
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/GrowingArrayImportedPageAddress.smt2','utf8');
+          function run(input){
+            const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+            assert.equal(r.status,0);assert.equal(r.stderr,'');
+            const o=r.stdout.trim().split(/\r?\n/);
+            assert.equal(o.length,17);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(12).fill('unsat'),...Array(5).fill('sat')]);
+          const mutants=[
+            ['(ite grow used base)','(ite grow base base)',4],
+            ['(+ used (* 8 nextcap))','(- (+ used (* 8 nextcap)) 8)',1],
+            ['(< cap 16) (<= nextused budget)','(< cap 16) true',1],
+            ['(<= 0 index) (< index len)','true (< index len)',5],
+            ['(<= 0 index) (< index len)','(<= 0 index) true',6],
+            ['(+ nb (* 8 len) off)','(+ nb (* 8 len) off 8)',7],
+            ['(< cap 16) (<= nextused budget)','true true',11]
+          ];
+          for(const [from,to,i] of mutants){assert(s.includes(from));assert.equal(run(s.replace(from,to))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('GROWING_ARRAY_ADDRESS_PROOF_PASS unsat=12 sat=5 mutations=7');
+          JS
