@@ -1,0 +1,51 @@
+name: Actual Java and Wasm host two-pool composition
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-actual-two-pool-composition-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact public source and verify tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git fde89f5382e02e059260effa8f964ee948025054
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = fde89f5382e02e059260effa8f964ee948025054
+          test "$(git -C source write-tree)" = b9d6a3f8d5c412f632a4b4830a1fc01ae15b9abc
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Execute actual ledgers and trusted test adapter
+        working-directory: source
+        run: |
+          set -euo pipefail
+          javac -Xlint:all -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java verification/ActorContinuationPoolComposition.java
+          java -cp "$RUNNER_TEMP/classes" dev.oreslang.runtime.ActorContinuationPoolComposition | tee "$RUNNER_TEMP/receipt"
+          grep -Fx 'JAVA_CONTINUATION_POOL_PASS histories=16384 operations=65536 capacity_probes=131072 release_races=2' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact public source and verify tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.wasm.git 3c74104990d734e8449e33958499b537ad8d731c
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 3c74104990d734e8449e33958499b537ad8d731c
+          test "$(git -C source write-tree)" = 4a465bf177d403359a82c7487a6dfd55828eb9c6
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute actual ledgers and trusted test adapter
+        working-directory: source
+        run: |
+          set -euo pipefail
+          node tests/pinned-continuation-pool-composition.mjs | tee "$RUNNER_TEMP/receipt"
+          grep -F 'WASM_CONTINUATION_POOL_PASS ' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
