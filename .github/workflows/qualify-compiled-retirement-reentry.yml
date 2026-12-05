@@ -98,15 +98,15 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           git -c credential.helper= init "$RUNNER_TEMP/source"
           cd "$RUNNER_TEMP/source"
-          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.cranelift.git d33f1c112714cf644305b3d36035e9281ec77b39
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.cranelift.git d28baa3c42834c47e4fbb076405e92cbd13ed857
           git checkout --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = 'd33f1c112714cf644305b3d36035e9281ec77b39'
-          test "$(git hash-object 'tests/named_aggregate_aot_allocations.rs')" = '3f8331653e28d46dc046a757cbd8a71abcdd5b43'
-          test "$(git hash-object '.github/workflows/cranelift-compiled-aggregate-reentry.yml')" = '46f122669cca81e45252efa0210bef785c164154'
+          test "$(git rev-parse HEAD)" = 'd28baa3c42834c47e4fbb076405e92cbd13ed857'
+          test "$(git hash-object 'tests/named_aggregate_aot_allocations.rs')" = '59e08b54f472b27dbf471139e74858d6d3119a16'
+          test "$(git hash-object '.github/workflows/cranelift-compiled-aggregate-reentry.yml')" = '4169e1f4d2adb4145a0f8d696f8c745befdb2f26'
           test -z "$(git status --porcelain --untracked-files=all)"
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "d33f1c112714cf644305b3d36035e9281ec77b39"
+          test "$(git rev-parse HEAD)" = "d28baa3c42834c47e4fbb076405e92cbd13ed857"
           git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
           cargo test --locked --test named_aggregate_aot_allocations -- --nocapture | tee "$RUNNER_TEMP/cranelift-receipt"
-          grep -Fx 'CRANELIFT_AGGREGATE_REENTRY_PASS guests=24 invocations=24576 allocation_controls=12' "$RUNNER_TEMP/cranelift-receipt"
+          grep -Fx 'CRANELIFT_AGGREGATE_REENTRY_PASS guests=25 invocations=25600 allocation_controls=12' "$RUNNER_TEMP/cranelift-receipt"
           git diff --exit-code HEAD --
