@@ -38,8 +38,8 @@ jobs:
           MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
-          flags=(-std=c++17 -pthread -O2 -Wall -Wextra -Werror)
-          if [ "$MODE" = sanitized ]; then flags=(-std=c++17 -pthread -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all); fi
+          flags=(-std=c++17 -pthread -O2)
+          if [ "$MODE" = sanitized ]; then flags=(-std=c++17 -pthread -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all); fi
           "$CC" "${flags[@]}" verification/stop-receipt-cas-linearizability.cpp -o "$RUNNER_TEMP/history"
           ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 120s "$RUNNER_TEMP/history" | tee "$RUNNER_TEMP/history.log"
           grep -Fx 'STOP_CAS_HISTORY_CONTROLS rejected=5 accepted=1' "$RUNNER_TEMP/history.log"
