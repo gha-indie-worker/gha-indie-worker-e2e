@@ -1,0 +1,17 @@
+name: Source-free capacity probe
+on:
+  pull_request:
+    paths: ['.github/workflows/source-free-capacity-dec05-1737.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Execute source-free toolchain check
+        run: |
+          set -euo pipefail
+          python3 -c 'assert sum(range(100)) == 4950; print("CAPACITY_PROBE_PASS")'
+          rustc --version
+          node --version
