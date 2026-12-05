@@ -1,0 +1,51 @@
+name: Actual Rust Wasm cleanup trace refinement
+on:
+  pull_request:
+    paths:
+      - 'inputs/**'
+      - 'verification/task-cleanup-refinement-v1/**'
+      - '.github/workflows/actual-task-cleanup-refinement.yml'
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compare real host ledger transitions
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          test "$(git hash-object verification/task-cleanup-refinement-v1/trace.rs)" = "a938a3b0830bb51a11acf1a72c9cc987a910c5c3"
+          test "$(git hash-object verification/task-cleanup-refinement-v1/trace.mjs)" = "e4386df7a5c1b24e26191ff8f71c4140f1a67106"
+          test "$(git hash-object verification/task-cleanup-refinement-v1/README.md)" = "c95426f92c58798c6776c0ff5193a2d966b6cba5"
+          test "$(git hash-object inputs/rs/src/actor_task_lifecycle.rs)" = "043db5097e1f85d4bf7f176c517a487b1017789c"
+          test "$(git hash-object inputs/wasm/src/actor-task-lifecycle.mjs)" = "59f6590decc9dfa86070d3720af43eedd714b543"
+          test "$(git hash-object inputs/wasm/src/cleanup-capture-map.mjs)" = "62c9da9adaa8f56ab7987b39125443bbb2ce25f9"
+          cd "$GITHUB_WORKSPACE"
+          node --version
+          rustc --version
+          node verification/task-cleanup-refinement-v1/trace.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/task-cleanup-refinement-v1/trace.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          node verification/task-cleanup-refinement-v1/trace.mjs wasm < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/wasm"
+          flags=()
+          if [ "$PROFILE" = optimized ]; then flags=(-O); fi
+          rustc --edition=2021 -C overflow-checks=yes "${flags[@]}" verification/task-cleanup-refinement-v1/trace.rs -o "$RUNNER_TEMP/rust-trace"
+          "$RUNNER_TEMP/rust-trace" < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/rust"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/wasm"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/rust"
+          wc -l "$RUNNER_TEMP/cases" "$RUNNER_TEMP/expected" "$RUNNER_TEMP/wasm" "$RUNNER_TEMP/rust"
+          sha256sum "$RUNNER_TEMP/expected" "$RUNNER_TEMP/wasm" "$RUNNER_TEMP/rust"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo "ACTUAL_RUST_WASM_CLEANUP_TRACE_PASS $PROFILE"
