@@ -1,0 +1,51 @@
+name: net managed physical vector lifecycle
+on:
+  pull_request:
+    paths: ['runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs', 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs', 'runtime/Ores.Net.Runtime/SelectContinuationFence.cs', 'verification/PhysicalLifecycleVector/Program.cs', 'verification/PhysicalLifecycleVector/PhysicalLifecycleVector.csproj', 'formal/actor-physical-lifecycle-vector-v2.mjs', '.github/workflows/net-physical-vector-lifecycle.yml']
+  push:
+    branches: [main]
+    paths: ['runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs', 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs', 'runtime/Ores.Net.Runtime/SelectContinuationFence.cs', 'verification/PhysicalLifecycleVector/Program.cs', 'verification/PhysicalLifecycleVector/PhysicalLifecycleVector.csproj', 'formal/actor-physical-lifecycle-vector-v2.mjs', '.github/workflows/net-physical-vector-lifecycle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact local components and vector trace verification
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(git hash-object 'formal/actor-physical-lifecycle-vector-v2.mjs')" = '937bc7c52fadbb341f90cd13173b7d45d8f072e1'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = "$(git rev-parse 'HEAD:runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')"
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = "$(git rev-parse 'HEAD:runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')"
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/SelectContinuationFence.cs')" = "$(git rev-parse 'HEAD:runtime/Ores.Net.Runtime/SelectContinuationFence.cs')"
+          test "$(git hash-object 'verification/PhysicalLifecycleVector/Program.cs')" = "$(git rev-parse 'HEAD:verification/PhysicalLifecycleVector/Program.cs')"
+          test "$(git hash-object 'verification/PhysicalLifecycleVector/PhysicalLifecycleVector.csproj')" = "$(git rev-parse 'HEAD:verification/PhysicalLifecycleVector/PhysicalLifecycleVector.csproj')"
+          test "$(git hash-object 'formal/actor-physical-lifecycle-vector-v2.mjs')" = "$(git rev-parse 'HEAD:formal/actor-physical-lifecycle-vector-v2.mjs')"
+          d=verification/PhysicalLifecycleVector
+          for profile in Debug Release NativeAOT; do
+            if test "$profile" = NativeAOT; then
+              dotnet publish "$d/PhysicalLifecycleVector.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+              file "$RUNNER_TEMP/native/PhysicalLifecycleVector" | grep -F 'ELF 64-bit'
+              cmd=("$RUNNER_TEMP/native/PhysicalLifecycleVector")
+            else
+              dotnet build "$d/PhysicalLifecycleVector.csproj" -c "$profile" --nologo
+              cmd=(dotnet "$d/bin/$profile/net8.0/PhysicalLifecycleVector.dll")
+            fi
+            for mode in running queued handoff exception fail1 fail2; do
+              for round in {1..8}; do
+                timeout 15 "${cmd[@]}" "$mode" > "$RUNNER_TEMP/trace"
+                if [[ "$mode" = fail* ]]; then grep -Fx NET_ROLLBACK_BOUNDARY_PASS "$RUNNER_TEMP/trace"; else node formal/actor-physical-lifecycle-vector-v2.mjs < "$RUNNER_TEMP/trace" >/dev/null; fi
+              done
+              echo "MANAGED_VECTOR_PASS $profile $mode rounds=8"
+            done
+          done
+          echo 'NET_VECTOR_PASS traces=96 rollbacks=48'
+          git diff --exit-code HEAD --
