@@ -1,0 +1,73 @@
+name: Atto JS and Wasm backing history refinement
+on:
+  push:
+    branches: ['ci/atto-fixed-backing-history-dec05']
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public source differential and mutation qualification
+        env:
+          EXPECTED_HEAD: 3c44ab69e4980d095f88bff0f7e1ab22888aae9f
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi-pool-scoped-backing-v1.mjs')" = 2567fecb816b109478d592fd42766fd67f017cb4
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object 'tests/multi-pool-backing-history-v1.mjs')" = 0dfd9524a2afc9afd26944561f25db0568ed522d
+          test "$(git hash-object 'tests/multi-pool-backing-mutations-v1.mjs')" = c023ee378bedac374563ac96e6d8ecdd5c9208cd
+          timeout 120 node tests/multi-pool-backing-history-v1.mjs > "$RUNNER_TEMP/history"
+          cat "$RUNNER_TEMP/history"
+          node --input-type=module - "$RUNNER_TEMP/history" <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const rows=fs.readFileSync(process.argv[2],'utf8').trim().split('\n').map(JSON.parse);
+          assert.equal(rows.length,2);assert.equal(rows[0].mode,'array-buffer');assert.equal(rows[1].mode,'linear-memory');
+          assert.deepEqual({...rows[0],mode:rows[1].mode},rows[1]);
+          for(const r of rows){assert.equal(r.operations,65536);assert.equal(r.closed,32);assert(r.admitted>1000&&r.released>1000&&r.checkedBytes>10000);}
+          JS
+          timeout 240 node tests/multi-pool-backing-mutations-v1.mjs | tee "$RUNNER_TEMP/mutations"
+          grep -Fx 'BANK_HISTORY_MUTATION_PASS mutations=3' "$RUNNER_TEMP/mutations"
+
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public source differential and mutation qualification
+        env:
+          EXPECTED_HEAD: 98b5f9062db71789a6eec732158cc4be17498318
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.wasm.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi-pool-scoped-backing-v1.mjs')" = 2567fecb816b109478d592fd42766fd67f017cb4
+          test "$(git hash-object 'src/multi-pool-reservation-ledger-v1.mjs')" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object 'tests/multi-pool-backing-history-v1.mjs')" = 0dfd9524a2afc9afd26944561f25db0568ed522d
+          test "$(git hash-object 'tests/multi-pool-backing-mutations-v1.mjs')" = c023ee378bedac374563ac96e6d8ecdd5c9208cd
+          timeout 120 node tests/multi-pool-backing-history-v1.mjs > "$RUNNER_TEMP/history"
+          cat "$RUNNER_TEMP/history"
+          node --input-type=module - "$RUNNER_TEMP/history" <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const rows=fs.readFileSync(process.argv[2],'utf8').trim().split('\n').map(JSON.parse);
+          assert.equal(rows.length,2);assert.equal(rows[0].mode,'array-buffer');assert.equal(rows[1].mode,'linear-memory');
+          assert.deepEqual({...rows[0],mode:rows[1].mode},rows[1]);
+          for(const r of rows){assert.equal(r.operations,65536);assert.equal(r.closed,32);assert(r.admitted>1000&&r.released>1000&&r.checkedBytes>10000);}
+          JS
+          timeout 240 node tests/multi-pool-backing-mutations-v1.mjs | tee "$RUNNER_TEMP/mutations"
+          grep -Fx 'BANK_HISTORY_MUTATION_PASS mutations=3' "$RUNNER_TEMP/mutations"
+
