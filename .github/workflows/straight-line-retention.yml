@@ -1,0 +1,28 @@
+name: Atto straight-line typed retention
+on:
+  push:
+    branches: [ci/atto-straight-line-retention-1473-20261205]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Exact public source
+        run: |
+          set -euo pipefail
+          git init compiler
+          git -C compiler fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git 26ed55f4cebcbdd383082582399bf9eb17639ac6
+          git -C compiler checkout --detach FETCH_HEAD
+          test "$(git -C compiler rev-parse HEAD)" = 26ed55f4cebcbdd383082582399bf9eb17639ac6
+          test "$(git -C compiler rev-parse HEAD^{tree})" = 488536ed513697dc22de4601a7aed0c86ce43601
+      - name: Actual guest and debug/release regression
+        working-directory: compiler
+        run: |
+          set -euo pipefail
+          cargo test --locked --test escape_new_site_seed --test allocation_census
+          cargo build --locked --bin attoc
+          node tests/escape-new-seed-guest.mjs target/debug/attoc
+          node tests/allocation-census-capacity.mjs target/debug/attoc
+          cargo test --locked --release --test escape_new_site_seed
