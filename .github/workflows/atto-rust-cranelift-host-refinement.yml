@@ -95,3 +95,55 @@ jobs:
           sudo apt-get install -y --no-install-recommends z3
           timeout 60s z3 -smt2 mirrors/atto-source.cranelift/formal/cleanup-mask-equivalence-v1.smt2 > "$RUNNER_TEMP/cl-proof.log"
           printf '%s\n' unsat unsat sat sat | diff - "$RUNNER_TEMP/cl-proof.log"
+  java_release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Fetch exact public Java PR head without credentials
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init java-source
+          git -C java-source -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git d9bcc532139844cee8eb8733c5257f383e348e43
+          git -C java-source checkout --detach FETCH_HEAD
+          test "$(git -C java-source rev-parse HEAD)" = d9bcc532139844cee8eb8733c5257f383e348e43
+          test -z "$(git -C java-source status --porcelain --untracked-files=all)"
+          test "$(git -C java-source hash-object pom.xml)" = 0f5ebf6af1012486c900432a9e7090a9abf2593c
+          grep -F '<maven.compiler.release>22</maven.compiler.release>' java-source/pom.xml
+          if grep -Eq -- '-Dmaven\.compiler\.release|-Dmaven\.compiler\.source|-Dmaven\.compiler\.target' java-source/.github/workflows/*.yml; then
+            echo 'Unexpected Maven compiler override in workflow' >&2
+            exit 1
+          fi
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Build with the checked-in release property and no override
+        working-directory: java-source
+        run: |
+          set -euo pipefail
+          java -version
+          mvn -version
+          timeout 900s mvn -B -ntp clean test
+          ruby -rrexml/document -e '
+            files = Dir.glob("**/target/surefire-reports/TEST-*.xml")
+            abort "no Surefire reports" if files.empty?
+            total = 0
+            files.each do |file|
+              root = REXML::Document.new(File.read(file)).root
+              tests = root.attributes["tests"].to_i
+              failures = root.attributes["failures"].to_i
+              errors = root.attributes["errors"].to_i
+              skipped = root.attributes["skipped"].to_i
+              abort "invalid Surefire report: #{file}" unless tests > 0 && failures == 0 && errors == 0
+              total += tests
+            end
+            puts "JAVA_3245_EXACT_HEAD_PASS tests=#{total} skipped_reports_included=true"
+          '
+          test "$(git rev-parse HEAD)" = d9bcc532139844cee8eb8733c5257f383e348e43
+          test "$(git hash-object pom.xml)" = 0f5ebf6af1012486c900432a9e7090a9abf2593c
