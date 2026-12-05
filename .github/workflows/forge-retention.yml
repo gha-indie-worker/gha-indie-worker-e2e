@@ -1,0 +1,26 @@
+name: Atto Forge retention candidate preservation
+on:
+  push:
+    branches: [ci/atto-forge-retention-821-20261205]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Exact public source and actual candidate regression
+        run: |
+          set -euo pipefail
+          git init forge
+          git -C forge fetch --depth=1 https://github.com/atto-lang/atto-source.forge.git 01645c45c04a8347952b9e0e6e41d01a7cf1eafb
+          git -C forge checkout --detach FETCH_HEAD
+          test "$(git -C forge rev-parse HEAD)" = 01645c45c04a8347952b9e0e6e41d01a7cf1eafb
+          test "$(git -C forge rev-parse HEAD^{tree})" = e8d7e1119342c9b8f356bc939f550c9ee920af6e
+          for cxx in g++ clang++; do
+            "$cxx" --version
+            for opt in 0 2; do
+              "$cxx" -std=c++20 "-O$opt" -fsanitize=undefined -fno-sanitize-recover=all -I forge forge/verification/escape_analysis_tests.cpp -o "$RUNNER_TEMP/escape"
+              "$RUNNER_TEMP/escape"
+            done
+          done
