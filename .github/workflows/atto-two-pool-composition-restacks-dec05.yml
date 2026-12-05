@@ -1,0 +1,54 @@
+name: Shared and Wasm two-pool composition exact restacks
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-two-pool-composition-restacks-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  composition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch exact public source and verify root tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git cb2a0b6cf2ce3d3d39af731560717c416278f53d
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = cb2a0b6cf2ce3d3d39af731560717c416278f53d
+          test "$(git -C source write-tree)" = b85a8e85913b0c9b3b05b7c2030f6c42226d7e07
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Execute proof and exact controls
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ContinuationTwoPoolStopComposition.smt2)" = 0fb0fc960f0da0f05e9ff8f3bd949f37e3c45f60
+          z3 -smt2 formal/ContinuationTwoPoolStopComposition.smt2 | tee "$RUNNER_TEMP/results"
+          { for i in {1..10}; do echo unsat; done; for i in {1..6}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/results"
+          git diff --exit-code HEAD --
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact public source and verify tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.wasm.git 9913808175be88097ac71beb5d4d296869ab8019
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 9913808175be88097ac71beb5d4d296869ab8019
+          test "$(git -C source write-tree)" = 7d0def79c7193c44619bf87ba6c219aabfd3f06b
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute actual ledgers and trusted test adapter
+        working-directory: source
+        run: |
+          set -euo pipefail
+          node tests/pinned-continuation-pool-composition.mjs | tee "$RUNNER_TEMP/receipt"
+          grep -F 'WASM_CONTINUATION_POOL_PASS ' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
