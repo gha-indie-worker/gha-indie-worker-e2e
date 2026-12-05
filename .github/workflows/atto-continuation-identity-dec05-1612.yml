@@ -1,0 +1,56 @@
+name: Atto continuation lease identity proof
+on:
+  push:
+    branches: ['ci/atto-continuation-identity-dec05-1612']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public source and solver qualification
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git d614fa32a57e20dea800301588e185f8ce6242a0
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = d614fa32a57e20dea800301588e185f8ce6242a0
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/ContinuationLeaseIdentityV1.smt2)" = 62ac7084676d1ae470860f77e892ff0c1f6e2c0b
+          export GIT_TERMINAL_PROMPT=0
+          fetch_source(){
+           git init -q "$RUNNER_TEMP/$1"
+           git -C "$RUNNER_TEMP/$1" -c credential.helper= fetch --depth=1 --no-tags "https://github.com/atto-lang/atto-source.$1.git" "$2"
+           test "$(git -C "$RUNNER_TEMP/$1" rev-parse FETCH_HEAD)" = "$2"
+           git -C "$RUNNER_TEMP/$1" show "FETCH_HEAD:$3" > "$RUNNER_TEMP/$1-source"
+           test "$(git hash-object "$RUNNER_TEMP/$1-source")" = "$4"
+          }
+          fetch_source llvm e5c5bb2f66f1da7640892cd2cf61bb6442127225 src/main/cpp/oreslang/runtime/ContinuationBackingV1.hpp 40fb215f6630dd183422660f2aa6c212113081f9
+          fetch_source forge bfe0739a719c9925cc6998991dfea9b9a65c29fd runtime/ContinuationBackingV1.hpp 40fb215f6630dd183422660f2aa6c212113081f9
+          fetch_source java 16ad71f12c211ccacd45aa61504d1b6d19ae2e24 src/main/java/dev/atto/runtime/memory/ContinuationBackingV1.java 58157d2e349582cc88cb40495d3fc4245553dfb9
+          fetch_source net adf1ec1db595d9ae79d7a78d8a81440cdbbd7a66 runtime/Ores.Net.Runtime/ContinuationBackingV1.cs 67922be888b1ace7d491a335143d3dd79cfc6b05
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/ContinuationLeaseIdentityV1.smt2','utf8');
+          function run(input){
+           const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+           assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');
+           const o=r.stdout.trim().split(/\r?\n/);assert.equal(o.length,18);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          const mutants=[
+           ['(and (= op 2) (> token 0) (= token a))','(and (= op 2) (> token 0) (> a 0))',1],
+           ['(and (= op 2) (> token 0) (= token a))','(and (= op 2) (= token a))',2],
+           ['(and live (not stopped) (< next limit)','(and live (< next limit)',3],
+           ['(< next limit)','(<= next limit)',5],
+           ['(and live ns (= na 0) (= nb 0))','(and live ns (= nb 0))',10],
+           ['(and (= token a) wa)','(= token a)',9]
+          ];
+          for(const [a,b,i] of mutants){assert.equal(s.split(a).length,2);assert.equal(run(s.replace(a,b))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('CONTINUATION_LEASE_IDENTITY_PASS unsat=12 sat=6 mutations=6');
+          JS
