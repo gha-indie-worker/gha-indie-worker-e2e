@@ -1,0 +1,34 @@
+name: Scoped Rust multi-pool native backing
+on:
+  pull_request:
+    paths: ['src/multi_pool*','verification/multi_pool_scoped_allocation_v1.rs','.github/workflows/scoped-multi-pool-native-backing.yml']
+  push:
+    branches: [main]
+    paths: ['src/multi_pool*','verification/multi_pool_scoped_allocation_v1.rs','.github/workflows/scoped-multi-pool-native-backing.yml']
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact source native backing and rollback
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a49463e0de0453c58026a7f1129699e468a12c76
+          test "$(git hash-object src/multi_pool_scoped_allocation_v1.rs)" = 6f659ccf863ad59ce0b51cf2e344ed9650073d30
+          test "$(git hash-object verification/multi_pool_scoped_allocation_v1.rs)" = 54359507dda6f9f58c3c57b0d060efa5157b7ed5
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/multi_pool_scoped_allocation_v1.rs -o "$RUNNER_TEMP/scope-$opt"
+            "$RUNNER_TEMP/scope-$opt" --nocapture | tee "$RUNNER_TEMP/receipt-$opt"
+            grep -F 'RUST_SCOPED_ALLOC_PASS cases=756 success=432 rollback=324 allocations=810' "$RUNNER_TEMP/receipt-$opt"
+            grep -F '8 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/receipt-$opt"
+          done
