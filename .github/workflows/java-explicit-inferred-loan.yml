@@ -1,0 +1,40 @@
+name: Java explicit inferred-exclusive-loan qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/java-explicit-inferred-loan.yml']
+permissions:
+  contents: read
+jobs:
+  ownership:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch exact public source head and verify tree
+        env:
+          SOURCE_HEAD: '66236fb1990c1af31739ff6feda19878c3d7de9a'
+          SOURCE_TREE: 'c0ca72d90e9f1d2cd5930d8da22932c4ff2d9de6'
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source write-tree)" = "$SOURCE_TREE"
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-java@ddc0b1f7a99b9c3b6b7e0d7e0f7a72f0b02acabc
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Execute focused ownership and closure suite on exact source snapshot
+        working-directory: source
+        run: |
+          set -euo pipefail
+          mvn -B -ntp -Dmaven.compiler.release=25 -Dtest=OwnershipAndClosureTest test
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'JAVA_EXPLICIT_INFERRED_LOAN_PASS'
