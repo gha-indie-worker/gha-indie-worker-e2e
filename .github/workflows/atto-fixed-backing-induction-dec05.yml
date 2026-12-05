@@ -1,0 +1,47 @@
+name: Atto fixed backing reuse induction
+on:
+  push:
+    branches: ['ci/atto-fixed-backing-induction-dec05']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Exact public fixed backing induction
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git d8d9c769eb43bdc809c84f5c38fa9848d09e9a85
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = d8d9c769eb43bdc809c84f5c38fa9848d09e9a85
+          set -euo pipefail
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object formal/FixedBackingReuseInduction.smt2)" = a936f99c4d4c62394f7ae6851083b9493c78cf4a
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/FixedBackingReuseInduction.smt2','utf8');
+          function run(input){
+            const r=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:60000});
+            assert.equal(r.status,0);assert.equal(r.stderr,'');
+            const o=r.stdout.trim().split(/\r?\n/);
+            assert.equal(o.length,16);assert(o.every(x=>x==='sat'||x==='unsat'));return o;
+          }
+          assert.deepEqual(run(s),[...Array(11).fill('unsat'),...Array(5).fill('sat')]);
+          const mutants=[
+            ['(ite release 0 (ite (and write (= off q)) value b0))','(ite release b0 (ite (and write (= off q)) value b0))',2],
+            ['(and active (= token gen))','(and active true)',4],
+            ['(not closed) (not active)','true (not active)',5],
+            ['(< gen M) (<= (+ peer n) cap)','true (<= (+ peer n) cap)',6],
+            ['(<= 0 off) (< off len)','(<= 0 off) true',7],
+            ['(<= (+ peer n) cap)','true',0],
+            ['(ite (= slot 1) (ite release 0 (ite (and write (= off q)) value b1)) b1)','(ite release 0 (ite (and write (= off q)) value b1))',3]
+          ];
+          for(const [from,to,i] of mutants){assert(s.includes(from));assert.equal(run(s.replace(from,to))[i],'sat');console.log('MUTANT_DETECTED obligation='+String(i+1));}
+          console.log('FIXED_BACKING_INDUCTION_PASS unsat=11 sat=5 mutations=7');
+          JS
