@@ -1,0 +1,35 @@
+name: Atto focused host-ledger and shutdown qualification
+on:
+  push:
+    branches: ['qualify/atto-ledger-shutdown-20261205']
+permissions:
+  contents: read
+jobs:
+  focused-replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Replay identical public source and test blobs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object src/multi-pool-reservation-ledger-v1.mjs)" = 'fc9709b260575562d2cc9aa76faaa6a2ce977043'
+          test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          test "$(git hash-object tests/multi-pool-reservation-ledger-v1.mjs)" = '4e24cae3afc08edaf088b4791053fdea4141a0a5'
+          test "$(git hash-object tests/multi-pool-retirement-boundary.mjs)" = '549e17430c3172f537b77ea5d5cf90f6650bd3f4'
+          test "$(git hash-object tests/multi-pool-stale-successor.mjs)" = '78278d16a2876bcb34bb5b23f438820d79058522'
+          test "$(git hash-object formal/OrderedShutdownPublicationReference.mjs)" = 'e333459468044084de9b41ccabd70870f352839e'
+          node --version
+          node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo '8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  '"$RUNNER_TEMP/expected" | sha256sum --check
+          node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/actual"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          node tests/multi-pool-retirement-boundary.mjs src/multi-pool-reservation-ledger-v1.mjs
+          test "$(node tests/multi-pool-stale-successor.mjs)" = 'MULTIPOOL_STALE_SUCCESSOR_PASS rounds=128'
+          test "$(node formal/OrderedShutdownPublicationReference.mjs)" = '{"vectors":256,"schedules":6144,"prefixes":24576,"duplicateRejections":98304,"invalidRejections":36864,"mutants":{"arrivalOrder":4671,"early":6048,"selfSuppress":3240}}'
+          git log -1 --format='CARRIER_HEAD_TREE %H %T'
+          echo FOCUSED_PUBLIC_BLOB_REPLAY_PASS
