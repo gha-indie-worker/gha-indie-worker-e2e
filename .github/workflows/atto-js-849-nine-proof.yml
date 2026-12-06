@@ -1,0 +1,42 @@
+name: Atto JS nine exact formal model replays
+on:
+  push:
+    branches: ['ci/atto-js-849-proof-suite-d3c4defa']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [topology, stride, shift, pool, child, deadline, initializer, receipt, startup]
+    steps:
+      - name: Run pinned public candidate, both optimization levels
+        env:
+          HEAD_SHA: 'd3c4defaf5efd45e185263eced58c75061b8edd4'
+          TREE_SHA: '046b55cb5d30569b99317af259192f0bcd2bc93a'
+          MODEL: ${{ matrix.model }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          rustc --version
+          rustc --edition=2021 -D warnings --test formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/tests"
+          "$RUNNER_TEMP/tests"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/proof"
+            "$RUNNER_TEMP/proof" "$MODEL"
+          done
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
