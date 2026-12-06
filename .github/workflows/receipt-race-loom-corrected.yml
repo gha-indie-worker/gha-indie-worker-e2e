@@ -1,0 +1,60 @@
+name: Corrected Loom and current JVM retry
+on:
+  push:
+    branches: ['ci/receipt-race-loom-corrected-20261206']
+    paths: ['.github/workflows/receipt-race-loom-corrected.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: rs
+            head: 8edcfb2b3117cdaf924babdbab7f0a4d2383fece
+            tree: 7f8195247b8a4ebdd8cef50c262d0805d1b6d64a
+          - backend: java
+            head: a745959ade98e49211ae50d1a33b83d993231e28
+            tree: 2bf01a216ead2c70518f64c3753d0a533cba2352
+    steps:
+      - name: Test exact corrected public candidate
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          if [ "$BACKEND" = rs ]; then
+            test "$(git hash-object .github/workflows/multi-pool-ledger-loom.yml)" = 09c8b1f5f9f9370cfc28d831348a43644cdb8b90
+            test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = daba2476d41e4848806ed8cbd4138e05161856d2
+            test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.toml)" = d4abc77e2276066966211b7055273ead964778c4
+            test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.lock)" = 83ae342f0f2c344937aee843cf8b8e3098fff360
+            for opt in 0 3; do
+              rustc --edition 2021 --test -C opt-level="$opt" -D warnings src/multi_pool_reservation_ledger_v1.rs -o "$RUNNER_TEMP/native"
+              "$RUNNER_TEMP/native" --nocapture | tee "$RUNNER_TEMP/native.log"
+              grep -F '4 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/native.log"
+            done
+            unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+            cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --lib -- --nocapture | tee "$RUNNER_TEMP/loom.log"
+            grep -F '3 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/loom.log"
+            grep -F 'test loom_tests::stale_reclaim_races_reused_slot_without_touching_successor ... ok' "$RUNNER_TEMP/loom.log"
+          else
+            export JAVA_HOME="${JAVA_HOME_25_X64:?JDK 25 required}"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            java -version
+            test "$(git hash-object src/test/java/dev/oreslang/runtime/ReceiptAdmissionRetirementRaceTest.java)" = 1853ca0874afa84c41db26b212c1a68ec748eb4a
+            mvn -B -Dtest=ReceiptAdmissionRetirementRaceTest,TaskOwnedLeasesTest,PhysicalReceiptDiagnosticRefinementTest -Dsurefire.failIfNoSpecifiedTests=true test | tee "$RUNNER_TEMP/maven.log"
+            grep -F 'Tests run: 32, Failures: 0, Errors: 0, Skipped: 0' "$RUNNER_TEMP/maven.log"
+          fi
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
