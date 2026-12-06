@@ -1,0 +1,56 @@
+name: Dynamic receipt and mixed ledger qualification
+on:
+  push:
+    branches: ['ci/js-receipt-hash-fix-20261206']
+    paths: ['.github/workflows/dynamic-receipts.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: ${{ matrix.backend }}-${{ matrix.workflow }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: js
+            head: 744709e8b46cec1789d70650d1857c4b774010ae
+            tree: a9da00b7e24c3ee463547e05e6b796440096cd3b
+            workflow: physical-receipt-settlement-parity
+            blob: 4f3b017c12c7132286cc04c23b38af7c7fd512a7
+    steps:
+      - name: Execute pinned public candidate
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+          WORKFLOW: ${{ matrix.workflow }}
+          BLOB: ${{ matrix.blob }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          workflow=".github/workflows/$WORKFLOW.yml"
+          test "$(git hash-object "$workflow")" = "$BLOB"
+          case "$WORKFLOW" in
+            receipt-admission-retirement-induction)
+              test "$(git hash-object formal/ReceiptAdmissionRetirementInduction.smt2)" = a52759de94f1843e4fc2d6946185087ace541f5e
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends z3;;
+            physical-ledger-mixed-refinement)
+              test "$(git hash-object tests/physical-ledger-mixed-refinement-v1.mjs)" = 649f715846e79774924c6c8f7b9c422cc0ac7233;;
+            checked-atomic-refinement)
+              test "$(git hash-object formal/checked_atomic_refinement.smt2)" = 6bae04ccafadefbf58a038a30fbefcfb2f6cb0fe
+              test "$(git hash-object formal/replay_checked_atomic_refinement.py)" = 77d5ceb3f011a7c1770bcb58bc0b84fd9d366437;;
+          esac
+          sed -n '/^        run: |$/,$p' "$workflow" | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/qualify.sh"
+          bash -n "$RUNNER_TEMP/qualify.sh"
+          bash "$RUNNER_TEMP/qualify.sh"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
