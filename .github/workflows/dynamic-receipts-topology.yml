@@ -1,0 +1,93 @@
+name: Dynamic receipt induction and native topology
+on:
+  push:
+    branches: ['ci/dynamic-receipts-topology-20261206']
+    paths: ['.github/workflows/dynamic-receipts-topology.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: ${{ matrix.backend }}-${{ matrix.kind }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: llvm
+            head: 8e35234657baf4d0374558c9969aefc1469554b4
+            tree: 73bfa3c9eafda7aae6fb4f090cf15b87cfc74be2
+            kind: induction
+          - backend: java
+            head: f429d724d369d4ba7caf29cff4d8bb4041d6ef6b
+            tree: 381247b0510f6667f6a4647ccaf5a1ccc67cc732
+            kind: induction
+          - backend: forge
+            head: f5478ea3d883d76fd29bc002eaa27a70e85777d1
+            tree: e9afa3b0f109ed4f764f388711846653202a99c6
+            kind: induction
+          - backend: js
+            head: c8b3aa7ab94403e3f2da8507a67d5abc123ca463
+            tree: 421da9d9ba63dbd59372af96c9b49203c694ead9
+            kind: induction
+          - backend: rs
+            head: 74b6c73de68d4c6ff3786aad64f53d58bfaa1bbc
+            tree: a1cdf684867d74544fcc093d051f99020de25921
+            kind: induction
+          - backend: wasm
+            head: 66a245acbe89045f7931f4df93e51e3bfa0c557d
+            tree: 190dc8919c49fece156226f03e36e397dc82d531
+            kind: induction
+          - backend: net
+            head: cb7f74a937de40fd95ce28bb6d7dc9e7bfaeb1d2
+            tree: 82f141a12ad8c6474340ca28b9ccf24a1c304717
+            kind: induction
+          - backend: cranelift
+            head: 3502641261c778ec420869d818cb6a31e0fe3e24
+            tree: f70c3ac5a54096930c0e66e49e23fa8eb5e62364
+            kind: induction
+          - backend: cranelift
+            head: 3f37fc2c20bf3dd5fd6c7a3f263b6577e1a01a0a
+            tree: 8e1e7f13f70b74e54d05912d6ccf96bf05744ff1
+            kind: topology
+    steps:
+      - name: Execute exact public source proof and tests
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          if [ "$KIND" = induction ]; then
+            workflow=.github/workflows/receipt-admission-retirement-induction.yml
+            test "$(git hash-object "$workflow")" = df91a054532785a891e5d18a2cb39344acb2fb35
+            test "$(git hash-object formal/ReceiptAdmissionRetirementInduction.smt2)" = a52759de94f1843e4fc2d6946185087ace541f5e
+            sed -n '/^        run: |$/,$p' "$workflow" | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/qualify.sh"
+            bash -n "$RUNNER_TEMP/qualify.sh"
+            bash "$RUNNER_TEMP/qualify.sh"
+          else
+            test "$(git hash-object formal/CarrierVictimPermutation.smt2)" = c1995a7b0854b6eb639953228b34e6356616293f
+            test "$(git hash-object src/carrier_topology.rs)" = 4b1808af77fb69b54d2fa09845419078679e505f
+            test "$(git hash-object .github/workflows/carrier-victim-permutation.yml)" = 9dc0c956eabb6e4cd75d8bde9d5454d637cd0467
+            timeout 60s z3 -smt2 formal/CarrierVictimPermutation.smt2 > "$RUNNER_TEMP/proof.out" 2> "$RUNNER_TEMP/proof.err"
+            test ! -s "$RUNNER_TEMP/proof.err"
+            printf '%s\n' unsat unsat unsat unsat unsat unsat sat sat sat | diff - "$RUNNER_TEMP/proof.out"
+            rustc --edition=2024 --test src/carrier_topology.rs -o "$RUNNER_TEMP/carrier"
+            "$RUNNER_TEMP/carrier" --nocapture | tee "$RUNNER_TEMP/carrier.log"
+            grep -F '3 passed; 0 failed' "$RUNNER_TEMP/carrier.log"
+            rustfmt --edition 2024 --check src/carrier_topology.rs
+            cargo test --lib carrier_topology --locked
+            echo CARRIER_TOPOLOGY_QUALIFIED
+          fi
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
