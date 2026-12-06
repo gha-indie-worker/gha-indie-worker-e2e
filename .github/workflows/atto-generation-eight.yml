@@ -1,0 +1,63 @@
+name: Eight backend receipt generation proof
+on:
+  push:
+    branches: ['ci/atto-generation-eight-20261206']
+    paths: ['.github/workflows/atto-generation-eight.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: ${{ matrix.backend }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: llvm
+            head: dbadeaecad3bc3b9e88b51f33f54610b3b2f0b93
+            tree: 859f7dbb7cafc427aaf12ca2562f30c7a7c17f22
+          - backend: rs
+            head: ed15eba28f5f2873f0579e946753a5c9b181478e
+            tree: 01e070784739d8d63cd1dd8f0fcf99cabecc018c
+          - backend: net
+            head: ddfdff5819e01468f14ead557a7f3b7d57bf770b
+            tree: 445883f8df0c1a94d5d0efc3f132f81f82706cc7
+          - backend: forge
+            head: cf70abffe12c581f586dff82c7fe36663e28d3d3
+            tree: 4be7c61f889f975420d96138608e861dc38f6cb8
+          - backend: cranelift
+            head: 969e0558c24d97b5adfe1d6f621581845fb83f16
+            tree: b598f844eddc9e472c1f4d6eb0eca0f53d3fd69c
+          - backend: java
+            head: 2a105ddef4ae8e3828a3eb19448423c60b6da18b
+            tree: 07a2a3ee21bf81662d10ad0aaa6cfc5ac94bb2bd
+          - backend: wasm
+            head: 895b588fa6ab989e36141ccfbea9b876f8111dcb
+            tree: d200e9362a153b21d33c9acb36b78e16ed301729
+          - backend: js
+            head: df0988160887fcdce1b766187f182008c47f1f85
+            tree: b88b1894d92066d01380f03a3a2e7128008dca3a
+    steps:
+      - name: Exact public source proof
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          workflow=.github/workflows/multi-pool-receipt-generation-bitvectors.yml
+          test "$(git hash-object "$workflow")" = 5629c613c677765745eca09b61cd25b85f6ffae5
+          test "$(git hash-object formal/MultiPoolReceiptGenerationBitvectors.smt2)" = a304f211dbf46185692f629d38199e687e493680
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          sed -n '/^        run: |$/,$p' "$workflow" | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/run.sh"
+          bash -n "$RUNNER_TEMP/run.sh"
+          bash "$RUNNER_TEMP/run.sh"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
