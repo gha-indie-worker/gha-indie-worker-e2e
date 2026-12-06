@@ -1,0 +1,26 @@
+name: Atto publication actual SMT mutation replay
+on:
+  push:
+    branches: ['qualify/atto-publication-actual-mutations-20261205']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Execute exact reference and four real formula mutations
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          bash -n formal/replay_atomic_publication_litmus_mutations.sh
+          bash formal/replay_atomic_publication_litmus_mutations.sh | tee "$RUNNER_TEMP/proof.out"
+          grep -Fx 'PUBLICATION_LITMUS_MUTATIONS_PASS 2 UNSAT 7 SAT 4 MUTATIONS' "$RUNNER_TEMP/proof.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='CARRIER_HEAD_TREE %H %T'
