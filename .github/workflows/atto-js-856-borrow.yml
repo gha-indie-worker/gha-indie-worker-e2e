@@ -1,0 +1,40 @@
+name: Atto JS real borrow admission compiler qualification
+on:
+  push:
+    branches: ['ci/atto-js-856-borrow-f0de3c92']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [harness, explicit-legacy, borrow-default-v1]
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact public source and run selected real suite
+        env:
+          HEAD_SHA: 'f0de3c925f62bdc033351eed25893814012a284b'
+          TREE_SHA: 'bf0cf87b320f5ab713900110833e0fc304102512'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          if [ "$SUITE" = harness ]; then
+            node tests/borrow-admission-executable-v1.mjs --self-test
+            node --test tests/borrow-admission-output-v1.test.mjs tests/borrow-admission-harness-output.test.mjs
+          else
+            node tests/borrow-admission-executable-v1.mjs "$SUITE" "$PWD/tests/borrow-admission-js-adapter.mjs"
+          fi
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
