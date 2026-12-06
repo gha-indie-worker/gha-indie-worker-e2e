@@ -1,0 +1,17 @@
+[package]
+name = "multi-pool-ledger-loom"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "../../src/multi_pool_reservation_ledger_v1.rs"
+
+[features]
+default = ["loom"]
+loom = ["dep:loom"]
+
+[dependencies]
+loom = { version = "=0.7.2", optional = true }
+
+[workspace]
