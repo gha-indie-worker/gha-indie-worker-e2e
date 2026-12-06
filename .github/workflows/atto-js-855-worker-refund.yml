@@ -1,0 +1,45 @@
+name: Atto JS worker identity and refund proof migration
+on:
+  push:
+    branches: ['ci/atto-js-855-worker-refund-396d198b']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [worker, refund]
+    steps:
+      - name: Execute pinned public candidate
+        env:
+          HEAD_SHA: '396d198b22eb1588f93a19389758fc05e3081f77'
+          TREE_SHA: '34745e7d8fae8666ac566156a0c1675ca46eb3af'
+          MODEL: ${{ matrix.model }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          if [ "$MODEL" = worker ]; then
+            bash verification/install-pinned-z3-worker.sh "$RUNNER_TEMP/pinned-z3"
+            export PATH="$RUNNER_TEMP/pinned-z3:$PATH"
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends z3
+          fi
+          z3 --version
+          rustc --edition=2021 -D warnings --test formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/tests"
+          "$RUNNER_TEMP/tests"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+            "$RUNNER_TEMP/model" "$MODEL"
+          done
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
