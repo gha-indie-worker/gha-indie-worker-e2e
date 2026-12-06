@@ -1,0 +1,86 @@
+name: Atto JS 852 atomic ledger and policy qualification
+on:
+  push:
+    branches: ['ci/atto-js-852-atomic-ledger-20d7e4a2']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [atomic, ledger, policy, stop]
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute pinned public candidate
+        env:
+          HEAD_SHA: '20d7e4a2a3cf6c58bcad726a6e8b5e12ae38eaaa'
+          TREE_SHA: 'd287b479bae3e77e338f2f2756e556f9d6ee5b10'
+          BASE_SHA: '73ed259cec070cc27bcdc9dd7de21500c1f368af'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          case "$SUITE" in
+            atomic)
+              node --test tests/checked-atomic-i64-cell-v1.test.mjs tests/atomic-wait-slot-v1.test.mjs tests/atomic-wait-arbiter-v1.test.mjs
+              node --jitless --test tests/checked-atomic-i64-cell-v1.test.mjs tests/atomic-wait-slot-v1.test.mjs tests/atomic-wait-arbiter-v1.test.mjs
+              ;;
+            ledger)
+              test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = 66c31c23ddd8f05f7756c63d5e55c821f0ad235d
+              node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+              node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+              echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+              node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/actual"
+              cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+              node tests/multi-pool-retirement-boundary.mjs src/multi-pool-reservation-ledger-v1.mjs
+              timeout 60s node tests/multi-pool-stale-successor.mjs | tee "$RUNNER_TEMP/stale"
+              echo 'MULTIPOOL_STALE_SUCCESSOR_PASS rounds=128' | diff - "$RUNNER_TEMP/stale"
+              echo MULTIPOOL_JS_PASS histories=164100 transitions=664600
+              ;;
+            stop)
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends z3
+              rustc --edition=2021 -D warnings --test verification/bounded_stop.rs -o "$RUNNER_TEMP/bounded-tests"
+              "$RUNNER_TEMP/bounded-tests"
+              for opt in 0 3; do
+                rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+                "$RUNNER_TEMP/model" stop
+                rustc --edition=2021 -D warnings -C opt-level="$opt" verification/bounded_stop.rs -o "$RUNNER_TEMP/bounded"
+                "$RUNNER_TEMP/bounded"
+              done
+              rustc --edition=2021 -D warnings verification/carrier_stop_exact_length_mutations.rs -o "$RUNNER_TEMP/exact-length"
+              timeout 90s "$RUNNER_TEMP/exact-length"
+              ;;
+            policy)
+              bash verification/source-integrity/verify.sh "$HEAD_SHA"
+              rustc --edition=2021 -D warnings tools/no-python-check.rs -o "$RUNNER_TEMP/no-python"
+              git init "$RUNNER_TEMP/baseline"
+              git -C "$RUNNER_TEMP/baseline" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$BASE_SHA"
+              git -C "$RUNNER_TEMP/baseline" checkout --detach FETCH_HEAD
+              test "$(git -C "$RUNNER_TEMP/baseline" rev-parse HEAD)" = "$BASE_SHA"
+              rc=0
+              "$RUNNER_TEMP/no-python" "$RUNNER_TEMP/baseline" > "$RUNNER_TEMP/base.log" 2>&1 || rc=$?
+              echo "BASELINE_POLICY_EXIT=$rc"
+              tail -1 "$RUNNER_TEMP/base.log"
+              rc=0
+              "$RUNNER_TEMP/no-python" . > "$RUNNER_TEMP/candidate.log" 2>&1 || rc=$?
+              echo "CANDIDATE_POLICY_EXIT=$rc"
+              cat "$RUNNER_TEMP/candidate.log"
+              git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+              test "$rc" = 0
+              ;;
+          esac
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
