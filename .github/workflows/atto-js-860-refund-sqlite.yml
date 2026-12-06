@@ -1,0 +1,37 @@
+name: Atto JS Rust durable refund real SQLite process tests
+on:
+  push:
+    branches: ['ci/atto-js-860-refund-sqlite-d205c2b3']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Execute pinned public candidate
+        env:
+          HEAD_SHA: 'd205c2b3e78477a23afa3b59c27f55a79bb4738c'
+          TREE_SHA: '61dde9e2e8fbeddb28708aec3589c4872bb59155'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends sqlite3 z3
+          sqlite3 --version
+          rustc --edition=2021 -D warnings --test verification/refund_durable_receipt.rs -o "$RUNNER_TEMP/refund-tests"
+          timeout 120s "$RUNNER_TEMP/refund-tests"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" verification/refund_durable_receipt.rs -o "$RUNNER_TEMP/refund-process"
+            timeout 120s "$RUNNER_TEMP/refund-process"
+            rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+            "$RUNNER_TEMP/model" refund
+          done
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
