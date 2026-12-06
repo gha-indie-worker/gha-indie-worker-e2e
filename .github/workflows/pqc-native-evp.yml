@@ -1,0 +1,31 @@
+name: Public native EVP PQC qualification
+on:
+  push:
+    branches: ['qualify/atto-pqc-native-evp-b6c81ce-20261205']
+permissions:
+  contents: read
+jobs:
+  native-provider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exact public source verification
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object models/pqc-native-provider-smoke-v1.c)" = "7b285fd46dea81ac212655d5a6bb3bd41749453e"
+      - name: Native provider test in Debian 13
+        run: |
+          docker run --rm -v "$PWD:/src:ro" debian:13-slim sh -ec '
+            apt-get update -qq
+            apt-get install -y --no-install-recommends gcc libc6-dev clang libssl-dev pkg-config openssl
+            openssl version
+            pkg-config --modversion openssl
+            pkg-config --atleast-version=3.5 openssl
+            gcc -std=c17 -Wall -Wextra -Werror -O2 /src/models/pqc-native-provider-smoke-v1.c $(pkg-config --cflags --libs openssl) -o /tmp/pqc
+            /tmp/pqc
+            clang -std=c17 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all /src/models/pqc-native-provider-smoke-v1.c $(pkg-config --cflags --libs openssl) -o /tmp/pqc-san
+            /tmp/pqc-san
+          '
