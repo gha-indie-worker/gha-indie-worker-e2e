@@ -1,0 +1,65 @@
+name: Six backend Rust receipt mutation qualification
+on:
+  push:
+    branches: ['ci/dynamic-receipt-rust-six-20261206']
+    paths: ['.github/workflows/dynamic-receipt-rust-six.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: ${{ matrix.backend }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: rs
+            head: 3f3230802e534659bb04644c6f075739025d233c
+            tree: 3bb343f99aa86d724069b088d3c21de37e15728f
+          - backend: wasm
+            head: b254fd5cd86d334edcc2f7e8c22c51ffd55277a0
+            tree: 38ec24b7ff61fbbf84ca071690d728a2f3965499
+          - backend: cranelift
+            head: e42818167beae370f944013cfb51ac982e5013b3
+            tree: 78fcdff3b88e8240af9e5d36210a24b11908c67d
+          - backend: llvm
+            head: ea4dc9ba01f5a96d00f8125b88c2298854ad4210
+            tree: 3e04439e90f4df0ab06e08da12c1dd6e94bbc23f
+          - backend: net
+            head: c9b7bf738985b2ba080b9a9a5a140017935cc7b8
+            tree: 4b907d9c8db3c2223afaf67d1882b527377b1064
+          - backend: forge
+            head: 108d5b8adf38debd8c3a10d8f61093c0159f6845
+            tree: 6ca724eec2a6253d0d6f9c49cfb4b06d0804e8c2
+    steps:
+      - name: Execute pinned Rust verifier
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test "$(git hash-object .github/workflows/dynamic-receipt-mutation-gate.yml)" = adfda5153cb94d557b0075ea62ccc1c199035641
+          test "$(git hash-object formal/verify_dynamic_receipt_mutations.rs)" = 9876ad42026f9ed335dcf639b24e260f46941a33
+          test "$(git hash-object formal/ReceiptAdmissionRetirementInduction.smt2)" = a52759de94f1843e4fc2d6946185087ace541f5e
+          test "$(git hash-object formal/PhysicalReceiptDiagnosticBitvectors.smt2)" = d5f9ec177259a72443e11af05544d32953cc6334
+          test ! -e formal/verify_dynamic_receipt_mutations.py
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          rustc --edition=2021 -D warnings --test formal/verify_dynamic_receipt_mutations.rs -o "$RUNNER_TEMP/receipt-tests"
+          "$RUNNER_TEMP/receipt-tests" | tee "$RUNNER_TEMP/tests.log"
+          grep -F '10 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/tests.log"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" formal/verify_dynamic_receipt_mutations.rs -o "$RUNNER_TEMP/receipt-proof"
+            "$RUNNER_TEMP/receipt-proof"
+          done
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
