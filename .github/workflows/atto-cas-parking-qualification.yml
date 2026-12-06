@@ -1,0 +1,55 @@
+name: Atto exact focused CAS and parking verification
+on:
+  push:
+    branches: ['qualify/atto-cas-parking-effect-20261205']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exact input verification
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object formal/checked_atomic_cas_i64.smt2)" = 'b954370920a6576d27764148a4904c276ac01939'
+          test "$(git hash-object formal/replay_checked_atomic_cas_i64_mutations.sh)" = 'aba2d447704c237d9fefbf876fcfcf703c1fff61'
+          test "$(git hash-object src/runtime-parking-effects.mjs)" = 'c5830a51efcde1775aafa4d4350b333fb9a747db'
+          test "$(git hash-object tests/runtime-parking-effects-exhaustive.test.mjs)" = '1daf9a1d2031c38f9f2f69b423b916a382f13d5f'
+          test "$(git hash-object include/atto/runtime_parking_effects.hpp)" = '5e0c7172bee381f3492fe2141d2514ea3e378277'
+          test "$(git hash-object tests/runtime_parking_effects.cpp)" = 'c67bd805d36dba00edeaecee4f2707371a028aa8'
+          test "$(git hash-object formal/research-transitive-call-effects-v1.mjs)" = 'e77ea9f11f0330d37457003f2625da9571ccf0b2'
+          test "$(git hash-object formal/research-transitive-effect-induction.smt2)" = '3b07827df0a94fc45906ce3b54db8daf13a411d9'
+          git log -1 --format='CARRIER_HEAD_TREE %H %T'
+      - name: Actual JS host parking closure
+        run: |
+          set -euo pipefail
+          node --test tests/runtime-parking-effects-exhaustive.test.mjs | tee "$RUNNER_TEMP/parking.out"
+          grep -F '{"checked":798720,"oneHopCounterexamples":64896}' "$RUNNER_TEMP/parking.out"
+      - name: Actual Forge host parking closure
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I. tests/runtime_parking_effects.cpp -o "$RUNNER_TEMP/forge"
+          "$RUNNER_TEMP/forge" | tee "$RUNNER_TEMP/forge.out"
+          grep -Fx 'PASS: exhaustive parking rows=798720, one-hop counterexamples=64896' "$RUNNER_TEMP/forge.out"
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I. tests/runtime_parking_effects.cpp -o "$RUNNER_TEMP/forge-san"
+          "$RUNNER_TEMP/forge-san" | tee "$RUNNER_TEMP/forge-san.out"
+          grep -Fx 'PASS: exhaustive parking rows=798720, one-hop counterexamples=64896' "$RUNNER_TEMP/forge-san.out"
+      - name: Formal CAS and transitive effect replay
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          bash -n formal/replay_checked_atomic_cas_i64_mutations.sh
+          bash formal/replay_checked_atomic_cas_i64_mutations.sh formal/checked_atomic_cas_i64.smt2
+          timeout 60s node formal/research-transitive-call-effects-v1.mjs
+          timeout 60s z3 -smt2 formal/research-transitive-effect-induction.smt2 > "$RUNNER_TEMP/effect.out" 2> "$RUNNER_TEMP/effect.err"
+          test ! -s "$RUNNER_TEMP/effect.err"
+          diff -u <(printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat) "$RUNNER_TEMP/effect.out"
+          cat "$RUNNER_TEMP/effect.out"
+          test -z "$(git status --porcelain --untracked-files=all)"
