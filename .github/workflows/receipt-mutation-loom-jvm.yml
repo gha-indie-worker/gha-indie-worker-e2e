@@ -1,0 +1,95 @@
+name: Receipt mutation and actual runtime qualification
+on:
+  push:
+    branches: ['ci/receipt-mutation-loom-jvm-20261206']
+    paths: ['.github/workflows/receipt-mutation-loom-jvm.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: ${{ matrix.backend }}-${{ matrix.kind }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: llvm
+            head: f91cb5c8fca1df6c34bd2831c37023d546ecf2fd
+            tree: 260c473ac717ab86a6fbeb503d1e61689a2c86b3
+            kind: mutation
+          - backend: java
+            head: 6fabd088ebb0b2f69659dd851b79a02136c68b34
+            tree: f02f1766168ab54d9048f8586a6d2b19085c49c7
+            kind: mutation
+          - backend: net
+            head: 5f0328922b05921d8896f0b3f73eff719617b3cc
+            tree: cdb0dc7749ef41b0e43f74df3153dc82dc89ef2d
+            kind: mutation
+          - backend: forge
+            head: 796b510946a46c513ed8d861e26ffa04a92f84cf
+            tree: 9cb52b297944e91565a984f1094cc5ebe88be51b
+            kind: mutation
+          - backend: js
+            head: 2b09b12b6269d9362d4927365fea19efca28a046
+            tree: cdbaaa616601fe2569889b4d3c0fbc234230ed2d
+            kind: mutation
+          - backend: rs
+            head: 6adab643a85a957cb6705ab0a18bf27a440f49f6
+            tree: edc4a2cfe8bd385cb9218bf38516766add490b14
+            kind: loom
+          - backend: java
+            head: f7c52ad4bad253cb8658478413585bc014ebd858
+            tree: 09c561683652f68393d70024bc3ea04ec0ae4ab9
+            kind: race
+    steps:
+      - name: Qualify exact public candidate
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          case "$KIND" in
+            mutation)
+              test "$(git hash-object .github/workflows/dynamic-receipt-mutation-gate.yml)" = c67f38228205efc98fd17c83aaf229f4e7dd7310
+              test "$(git hash-object formal/verify_dynamic_receipt_mutations.py)" = 710ba7ac8c69a51409cce48fd518610717a4ce4e
+              test "$(git hash-object formal/ReceiptAdmissionRetirementInduction.smt2)" = a52759de94f1843e4fc2d6946185087ace541f5e
+              test "$(git hash-object formal/PhysicalReceiptDiagnosticBitvectors.smt2)" = d5f9ec177259a72443e11af05544d32953cc6334
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends z3
+              python3 -I formal/verify_dynamic_receipt_mutations.py
+              python3 -I -O formal/verify_dynamic_receipt_mutations.py
+              ;;
+            loom)
+              test "$(git hash-object .github/workflows/multi-pool-ledger-loom.yml)" = c3e29b06b5c38d0e1ceb96dc7566dfda91b120b0
+              test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = 17756426dd55024b333a3be48ae2481045dccaad
+              test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.toml)" = d4abc77e2276066966211b7055273ead964778c4
+              test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.lock)" = 83ae342f0f2c344937aee843cf8b8e3098fff360
+              for opt in 0 3; do
+                rustc --edition 2021 --test -C opt-level="$opt" -D warnings src/multi_pool_reservation_ledger_v1.rs -o "$RUNNER_TEMP/native"
+                "$RUNNER_TEMP/native" --nocapture | tee "$RUNNER_TEMP/native.log"
+                grep -F '4 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/native.log"
+              done
+              unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+              cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --lib -- --nocapture | tee "$RUNNER_TEMP/loom.log"
+              grep -F '3 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/loom.log"
+              ;;
+            race)
+              test "$(git hash-object src/test/java/dev/oreslang/runtime/ReceiptAdmissionRetirementRaceTest.java)" = 1853ca0874afa84c41db26b212c1a68ec748eb4a
+              export JAVA_HOME="${JAVA_HOME_25_X64:?JDK 25 required}"
+              export PATH="$JAVA_HOME/bin:$PATH"
+              java -version
+              mvn -B -Dtest=ReceiptAdmissionRetirementRaceTest,TaskOwnedLeasesTest,PhysicalReceiptDiagnosticRefinementTest -Dsurefire.failIfNoSpecifiedTests=true test
+              ;;
+          esac
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
