@@ -1,0 +1,65 @@
+name: Atto JS actual borrow guests and proof replay
+on:
+  push:
+    branches: ['ci/atto-js-857-borrow-worker-6ac1bd17']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [legacy, target, harness, worker, refund, policy]
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute exact public source
+        env:
+          HEAD_SHA: '6ac1bd17de3d35cf238b8b4221d6950afb5af0d5'
+          TREE_SHA: '1a78c671948b1200481dba9066e9394697d6b566'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          case "$SUITE" in
+            legacy|target)
+              profile=explicit-legacy
+              if [ "$SUITE" = target ]; then profile=borrow-default-v1; fi
+              test -x tests/borrow-admission-js-adapter.mjs
+              node tests/borrow-admission-executable-v1.mjs "$profile" "$PWD/tests/borrow-admission-js-adapter.mjs"
+              ;;
+            harness)
+              node tests/borrow-admission-executable-v1.mjs --self-test
+              node --test tests/borrow-admission-output-v1.test.mjs tests/borrow-admission-harness-output.test.mjs
+              ;;
+            worker|refund)
+              if [ "$SUITE" = worker ]; then
+                bash verification/install-pinned-z3-worker.sh "$RUNNER_TEMP/pinned-z3"
+                export PATH="$RUNNER_TEMP/pinned-z3:$PATH"
+              else
+                sudo apt-get update -qq
+                sudo apt-get install -y --no-install-recommends z3
+              fi
+              rustc --edition=2021 -D warnings --test formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/tests"
+              "$RUNNER_TEMP/tests"
+              for opt in 0 3; do
+                rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+                "$RUNNER_TEMP/model" "$SUITE"
+              done
+              ;;
+            policy)
+              rustc --edition=2021 -D warnings tools/no-python-check.rs -o "$RUNNER_TEMP/no-python"
+              "$RUNNER_TEMP/no-python" .
+              ;;
+          esac
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
