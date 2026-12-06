@@ -1,0 +1,91 @@
+name: Dynamic receipt and mixed ledger qualification
+on:
+  push:
+    branches: ['ci/dynamic-receipts-20261206']
+    paths: ['.github/workflows/dynamic-receipts.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: ${{ matrix.backend }}-${{ matrix.workflow }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: rs
+            head: 8ca6d9a13a76c26092c283237a804233fc192c13
+            tree: fa361140ee1bdfb60d66f3477ee828fc29eb9df7
+            workflow: receipt-admission-retirement-induction
+            blob: df91a054532785a891e5d18a2cb39344acb2fb35
+          - backend: wasm
+            head: 9d0540c5527b82198ec598287c92baef4a7ad7e3
+            tree: 338dbca968eff74dab1b61a277bcec482c9b3bf5
+            workflow: receipt-admission-retirement-induction
+            blob: df91a054532785a891e5d18a2cb39344acb2fb35
+          - backend: net
+            head: 0f59d917a7d7328b1075d9616c8add86d9a72c2a
+            tree: aca44a0d42f0027b9396e79654257e6b161c0a75
+            workflow: receipt-admission-retirement-induction
+            blob: df91a054532785a891e5d18a2cb39344acb2fb35
+          - backend: cranelift
+            head: 4b4d4aea765b03e29007dad2c2ca44f8f3b7a2e6
+            tree: f797b2916456f3ed403fd978e29ff187f7e4ec0f
+            workflow: receipt-admission-retirement-induction
+            blob: df91a054532785a891e5d18a2cb39344acb2fb35
+          - backend: js
+            head: a5dbfa6098eac25202c12f511da6caafb332a258
+            tree: 90885aeb40bfdc2be9b515618d4849306ae3a27f
+            workflow: physical-ledger-mixed-refinement
+            blob: 767f59e38ba84615cc042788a957b2b6f7e4e6d1
+          - backend: wasm
+            head: 09366bb634c901117522eb016a13b28e3a2f46c2
+            tree: c41a13634e4330be08cae7598ec71addf8d21a41
+            workflow: physical-ledger-mixed-refinement
+            blob: 767f59e38ba84615cc042788a957b2b6f7e4e6d1
+          - backend: forge
+            head: d78e0729f2f01b2585babffce8efd52340781174
+            tree: 761ed39beb3ae02a3d835c1f2fc49b7f5b6acc54
+            workflow: checked-atomic-refinement
+            blob: 6d66399c952097001e019ed4588ebca28f05d595
+          - backend: js
+            head: 2dd16b676ac5f71814115f93fb6fa7b9fc8a01f8
+            tree: bf115cbe4c40e9524b735e1e7e0c72525bb06a29
+            workflow: physical-receipt-settlement-parity
+            blob: 2f0dbd52dc20b45da4aebf647303e4e1aa185123
+    steps:
+      - name: Execute pinned public candidate
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+          WORKFLOW: ${{ matrix.workflow }}
+          BLOB: ${{ matrix.blob }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          workflow=".github/workflows/$WORKFLOW.yml"
+          test "$(git hash-object "$workflow")" = "$BLOB"
+          case "$WORKFLOW" in
+            receipt-admission-retirement-induction)
+              test "$(git hash-object formal/ReceiptAdmissionRetirementInduction.smt2)" = a52759de94f1843e4fc2d6946185087ace541f5e
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends z3;;
+            physical-ledger-mixed-refinement)
+              test "$(git hash-object tests/physical-ledger-mixed-refinement-v1.mjs)" = 649f715846e79774924c6c8f7b9c422cc0ac7233;;
+            checked-atomic-refinement)
+              test "$(git hash-object formal/checked_atomic_refinement.smt2)" = 6bae04ccafadefbf58a038a30fbefcfb2f6cb0fe
+              test "$(git hash-object formal/replay_checked_atomic_refinement.py)" = 77d5ceb3f011a7c1770bcb58bc0b84fd9d366437;;
+          esac
+          sed -n '/^        run: |$/,$p' "$workflow" | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/qualify.sh"
+          bash -n "$RUNNER_TEMP/qualify.sh"
+          bash "$RUNNER_TEMP/qualify.sh"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
