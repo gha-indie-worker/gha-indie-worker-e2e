@@ -1,0 +1,74 @@
+name: Atto JS 864 refreshed governance and proof qualification
+on:
+  push:
+    branches: ['ci/atto-js-864-policy-35797819']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact public candidate and baseline
+        env:
+          HEAD_SHA: '3579781907cca5f0849d972c0bc4ad42c672ac5c'
+          TREE_SHA: '497d4cc9ae8ae15de9cd150d2ee3d78c075e517a'
+          BASE_SHA: '8a2acf9e17e3bc01ba3faccda5987705f2ca5f45'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          bash verification/source-integrity/verify.sh "$HEAD_SHA"
+          rustc --edition=2021 -D warnings tools/no-python-check.rs -o "$RUNNER_TEMP/no-python"
+          git init "$RUNNER_TEMP/baseline"
+          git -C "$RUNNER_TEMP/baseline" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$BASE_SHA"
+          git -C "$RUNNER_TEMP/baseline" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/baseline" rev-parse HEAD)" = "$BASE_SHA"
+          rc=0
+          "$RUNNER_TEMP/no-python" "$RUNNER_TEMP/baseline" > "$RUNNER_TEMP/base.log" 2>&1 || rc=$?
+          echo "BASELINE_POLICY_EXIT=$rc"
+          tail -1 "$RUNNER_TEMP/base.log"
+          rc=0
+          "$RUNNER_TEMP/no-python" . > "$RUNNER_TEMP/candidate.log" 2>&1 || rc=$?
+          echo "CANDIDATE_POLICY_EXIT=$rc"
+          cat "$RUNNER_TEMP/candidate.log"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+          test "$rc" = 0
+  proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact combined model replay
+        env:
+          HEAD_SHA: '3579781907cca5f0849d972c0bc4ad42c672ac5c'
+          TREE_SHA: '497d4cc9ae8ae15de9cd150d2ee3d78c075e517a'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3 sqlite3
+          bash verification/install-pinned-z3-worker.sh "$RUNNER_TEMP/pinned-z3"
+          rustc --edition=2021 -D warnings --test formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model-tests"
+          "$RUNNER_TEMP/model-tests"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+            for key in topology stride shift pool child deadline initializer receipt startup stop epoch region refund; do
+              "$RUNNER_TEMP/model" "$key"
+            done
+            PATH="$RUNNER_TEMP/pinned-z3:$PATH" "$RUNNER_TEMP/model" worker
+            rustc --edition=2021 -D warnings -C opt-level="$opt" verification/refund_durable_receipt.rs -o "$RUNNER_TEMP/refund-process"
+            timeout 120s "$RUNNER_TEMP/refund-process"
+          done
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
