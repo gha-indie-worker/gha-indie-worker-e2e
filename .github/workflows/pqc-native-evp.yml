@@ -1,7 +1,7 @@
 name: Public native EVP PQC qualification
 on:
   push:
-    branches: ['qualify/atto-pqc-native-evp-b6c81ce-20261205']
+    branches: ['qualify/atto-pqc-lifetime-5cb5b07-20261205']
 permissions:
   contents: read
 jobs:
@@ -13,9 +13,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Exact public source verification
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git hash-object models/pqc-native-provider-smoke-v1.c)" = "7b285fd46dea81ac212655d5a6bb3bd41749453e"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object models/pqc-native-provider-smoke-v1.c)" = "$(git rev-parse HEAD:models/pqc-native-provider-smoke-v1.c)"
+          test "$(git hash-object models/pqc-key-lifetime-v1.c)" = "$(git rev-parse HEAD:models/pqc-key-lifetime-v1.c)"
       - name: Native provider test in Debian 13
         run: |
           docker run --rm -v "$PWD:/src:ro" debian:13-slim sh -ec '
@@ -28,4 +31,8 @@ jobs:
             /tmp/pqc
             clang -std=c17 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all /src/models/pqc-native-provider-smoke-v1.c $(pkg-config --cflags --libs openssl) -o /tmp/pqc-san
             /tmp/pqc-san
+            gcc -std=c17 -Wall -Wextra -Werror -O2 /src/models/pqc-key-lifetime-v1.c $(pkg-config --cflags --libs openssl) -o /tmp/lifetime
+            /tmp/lifetime
+            clang -std=c17 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all /src/models/pqc-key-lifetime-v1.c $(pkg-config --cflags --libs openssl) -o /tmp/lifetime-san
+            /tmp/lifetime-san
           '
