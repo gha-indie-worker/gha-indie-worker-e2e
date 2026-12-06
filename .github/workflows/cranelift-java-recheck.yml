@@ -1,0 +1,67 @@
+name: Cranelift and Java toolchain requalification
+on:
+  push:
+    branches: ['ci/jvm-native-recovery-20261206']
+    paths: ['.github/workflows/cranelift-java-recheck.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: ${{ matrix.backend }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: cranelift
+            head: 6dc3b2f9b3777ae47c27f1b59d68408da885d60c
+            tree: cb4403c3708432736eea2aa1b4f89b07c419792f
+            workflow: cranelift-external-pipe-receipts
+            blob: ebbbb03b1e27ff2573a9c96d7b25b8e9f1fa8325
+          - backend: java
+            head: 7d709c8841e3cafd9f896f5a21bd3fc6d54bc06a
+            tree: 9e895c90ba4363f3383d4b5cdceaa66c01250b41
+            workflow: physical-receipt-bounded-diagnostics
+            blob: cfc77c8cd7ee95e91ca5bf14d3181ddcdbb64da9
+    steps:
+      - name: Set up JDK 25
+        if: matrix.backend == 'java'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Execute focused qualification
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+          WORKFLOW: ${{ matrix.workflow }}
+          BLOB: ${{ matrix.blob }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          workflow=".github/workflows/$WORKFLOW.yml"
+          test "$(git hash-object "$workflow")" = "$BLOB"
+          if [ "$BACKEND" = cranelift ]; then
+            sed -n '/^      - run: |$/,$p' "$workflow" | tail -n +2 | sed 's/^          //' | awk 'NR==2 {print "test \"$(git rev-parse HEAD)\" = \"$EXPECTED_HEAD\"";next} {print}' > "$RUNNER_TEMP/qualify.sh"
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends z3
+            sed -n '/^        run: |$/,$p' "$workflow" | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/qualify.sh"
+          fi
+          bash -n "$RUNNER_TEMP/qualify.sh"
+          bash "$RUNNER_TEMP/qualify.sh"
+          if [ "$BACKEND" = java ]; then
+            java -version
+            mvn -version
+            mvn -B -Dtest=PhysicalReceiptDiagnosticRefinementTest -Dsurefire.failIfNoSpecifiedTests=true test
+          fi
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
