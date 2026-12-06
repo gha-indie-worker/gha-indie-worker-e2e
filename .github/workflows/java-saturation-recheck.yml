@@ -1,0 +1,28 @@
+name: JVM saturation regression recheck
+on:
+  push:
+    branches: ['ci/java-saturation-recheck-20261206']
+    paths: ['.github/workflows/java-saturation-recheck.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Exact candidate and focused runtime suite
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_25_X64:?JDK 25 required}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 https://github.com/atto-lang/atto-source.java.git fd437a4dd6534e8b5407fdb15f5bbfd7115f35f9
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = fd437a4dd6534e8b5407fdb15f5bbfd7115f35f9
+          test "$(git rev-parse HEAD^{tree})" = a1ef3653f949b0955560cf5e2d87e485a1ec275e
+          java -version
+          mvn -B -Dtest=TaskOwnedLeasesTest,PhysicalReceiptDiagnosticRefinementTest -Dsurefire.failIfNoSpecifiedTests=true test | tee "$RUNNER_TEMP/maven.log"
+          grep -F 'Tests run: 29, Failures: 0, Errors: 0, Skipped: 0' "$RUNNER_TEMP/maven.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
