@@ -1,0 +1,86 @@
+name: Rust gate migration and compiler borrow qualification
+on:
+  push:
+    branches: ['ci/rust-gates-atomic-borrow-20261206']
+    paths: ['.github/workflows/rust-gates-atomic-borrow.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: ${{ matrix.backend }}-${{ matrix.kind }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: java
+            head: 521d4cb338b03da2ddce612120e5749c58601e37
+            tree: 7eb6b1a45272e10ba49d15fcfce3c639dd499355
+            kind: mutation
+          - backend: js
+            head: b47a4bfc0dc3546bc61a5e03e0b8e6f73075e541
+            tree: 0e85fc5639327cd8b53741ea80bc5545a9bae74a
+            kind: mutation
+          - backend: rs
+            head: 0b19834222e16005bc017f47548c36baf9363658
+            tree: 2e3f2104008aa48075b7bb7f533bbbb1ba23f232
+            kind: atomic
+          - backend: llvm
+            head: 20163c0c866bb62abb9e28a244f9a6cdf5b7b82b
+            tree: 3749925f8f5fd5093bb6e6625a9719a62cf884cd
+            kind: borrow
+    steps:
+      - name: Run inspected tests on pinned public source
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          case "$KIND" in
+            mutation)
+              test "$(git hash-object .github/workflows/dynamic-receipt-mutation-gate.yml)" = adfda5153cb94d557b0075ea62ccc1c199035641
+              test "$(git hash-object formal/verify_dynamic_receipt_mutations.rs)" = 9876ad42026f9ed335dcf639b24e260f46941a33
+              test "$(git hash-object formal/ReceiptAdmissionRetirementInduction.smt2)" = a52759de94f1843e4fc2d6946185087ace541f5e
+              test "$(git hash-object formal/PhysicalReceiptDiagnosticBitvectors.smt2)" = d5f9ec177259a72443e11af05544d32953cc6334
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends z3
+              rustc --edition=2021 -D warnings --test formal/verify_dynamic_receipt_mutations.rs -o "$RUNNER_TEMP/receipt-tests"
+              "$RUNNER_TEMP/receipt-tests" | tee "$RUNNER_TEMP/receipt-tests.log"
+              grep -F '10 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/receipt-tests.log"
+              for opt in 0 3; do
+                rustc --edition=2021 -D warnings -C opt-level="$opt" formal/verify_dynamic_receipt_mutations.rs -o "$RUNNER_TEMP/receipt-proof"
+                "$RUNNER_TEMP/receipt-proof"
+              done
+              ;;
+            atomic)
+              workflow=.github/workflows/checked-atomic-history.yml
+              test "$(git hash-object "$workflow")" = a357d3c37b5959a77b7f2b64dacb0a8899553afc
+              sed -n '/^        run: |$/,$p' "$workflow" | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/atomic.sh"
+              bash "$RUNNER_TEMP/atomic.sh"
+              ;;
+            borrow)
+              test "$(git hash-object .github/workflows/explicit-legacy-borrow-admission.yml)" = e8c7cb99faf7cf09239aa258b5a73c38ba55f0b9
+              test "$(git hash-object .github/workflows/borrow-admission-output-contract.yml)" = ca26be4f96aec6a1cd558ce950af5eee25a1443a
+              node tests/borrow-admission-executable-v1.mjs --self-test
+              node --test tests/borrow-admission-output-v1.test.mjs tests/borrow-admission-harness-output.test.mjs
+              export SOURCE_SHA="$EXPECTED_HEAD"
+              awk '/^        run: \|$/{n++;next} n==1 && /^      - name:/{exit} n==1 {print substr($0,11)}' .github/workflows/explicit-legacy-borrow-admission.yml > "$RUNNER_TEMP/borrow.sh"
+              bash -n "$RUNNER_TEMP/borrow.sh"
+              bash "$RUNNER_TEMP/borrow.sh"
+              awk '/^        run: \|$/{n++;next} n==2 {print substr($0,11)}' .github/workflows/explicit-legacy-borrow-admission.yml > "$RUNNER_TEMP/semantic.sh"
+              bash -n "$RUNNER_TEMP/semantic.sh"
+              bash "$RUNNER_TEMP/semantic.sh"
+              ;;
+          esac
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
