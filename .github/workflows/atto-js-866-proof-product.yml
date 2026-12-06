@@ -1,0 +1,63 @@
+name: Atto JS 866 proof and parking qualification
+on:
+  push:
+    branches: ['ci/atto-js-866-proof-fd80de97']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [proofs, parking, policy, refund]
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute pinned public candidate
+        env:
+          HEAD_SHA: 'fd80de971bfb71cb9de855b7477301e3169bf92e'
+          TREE_SHA: '9095a1b86021c634f84fb6de406a83f32fa3ba0c'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          case "$SUITE" in
+            proofs)
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends z3
+              rustc --edition=2021 -D warnings --test formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/tests"
+              "$RUNNER_TEMP/tests"
+              for opt in 0 3; do
+                rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+                "$RUNNER_TEMP/model" receipt_product
+                "$RUNNER_TEMP/model" cas_rank
+              done
+              timeout 60s node formal/bounded-queue-deferred-receipt-v1.mjs
+              ;;
+            parking)
+              node --test tests/runtime-parking-effects-exhaustive.test.mjs
+              ;;
+            refund)
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends sqlite3
+              for opt in 0 3; do
+                rustc --edition=2021 -D warnings -C opt-level="$opt" verification/refund_durable_receipt.rs -o "$RUNNER_TEMP/refund"
+                timeout 120s "$RUNNER_TEMP/refund"
+              done
+              ;;
+            policy)
+              rustc --edition=2021 -D warnings tools/no-python-check.rs -o "$RUNNER_TEMP/no-python"
+              "$RUNNER_TEMP/no-python" .
+              ;;
+          esac
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
