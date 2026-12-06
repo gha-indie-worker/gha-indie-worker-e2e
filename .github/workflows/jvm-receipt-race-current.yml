@@ -1,0 +1,29 @@
+name: Current JVM receipt race
+on:
+  push:
+    branches: ['ci/jvm-receipt-race-current-20261206']
+    paths: ['.github/workflows/jvm-receipt-race-current.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Test exact current candidate
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 https://github.com/atto-lang/atto-source.java.git a745959ade98e49211ae50d1a33b83d993231e28
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = a745959ade98e49211ae50d1a33b83d993231e28
+          test "$(git rev-parse HEAD^{tree})" = 2bf01a216ead2c70518f64c3753d0a533cba2352
+          test "$(git hash-object src/test/java/dev/oreslang/runtime/ReceiptAdmissionRetirementRaceTest.java)" = 1853ca0874afa84c41db26b212c1a68ec748eb4a
+          export JAVA_HOME="${JAVA_HOME_25_X64:?JDK 25 required}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          mvn -B -Dtest=ReceiptAdmissionRetirementRaceTest,TaskOwnedLeasesTest,PhysicalReceiptDiagnosticRefinementTest -Dsurefire.failIfNoSpecifiedTests=true test | tee "$RUNNER_TEMP/maven.log"
+          grep -F 'Tests run: 32, Failures: 0, Errors: 0, Skipped: 0' "$RUNNER_TEMP/maven.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
