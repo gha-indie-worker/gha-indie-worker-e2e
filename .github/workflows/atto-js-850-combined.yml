@@ -1,0 +1,99 @@
+name: Atto JS 850 combined exact-source qualification
+on:
+  push:
+    branches: ['ci/atto-js-850-combined-298e2ba7']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [formal, metadata, governance, full]
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify pinned public source and execute qualification
+        env:
+          EXPECTED_HEAD: '298e2ba7a393e5e4138798b06ce31167e91398eb'
+          EXPECTED_TREE: '0bd2ce7f4212418c4f1b1902090817eb74ff5b06'
+          BASELINE: '057cb00d65c57b52bbeb6b8acb2bc1dd69224fd9'
+          SUITE: ${{ matrix.suite }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          case "$SUITE" in
+            formal)
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends z3
+              rustc --edition=2021 -D warnings --test formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model-tests"
+              "$RUNNER_TEMP/model-tests"
+              for opt in 0 3; do
+                rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+                for key in topology stride shift pool child deadline initializer receipt startup; do
+                  "$RUNNER_TEMP/model" "$key"
+                done
+                rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_checked_atomic_refinement.rs -o "$RUNNER_TEMP/atomic"
+                "$RUNNER_TEMP/atomic"
+              done
+              test "$(git hash-object formal/MultiPoolDisjointComposition.smt2)" = 731efc698f443244c3f0c05116d21fcf8421c446
+              timeout 60s z3 -smt2 formal/MultiPoolDisjointComposition.smt2 > "$RUNNER_TEMP/composition.out" 2> "$RUNNER_TEMP/composition.err"
+              test ! -s "$RUNNER_TEMP/composition.err"
+              { for i in {1..6}; do echo unsat; done; for i in {1..4}; do echo sat; done; } | diff - "$RUNNER_TEMP/composition.out"
+              echo COMPOSITION_PASS_6_UNSAT_4_SAT
+              node formal/PhysicalReceiptAccountingReference.mjs
+              ;;
+            metadata)
+              rustc --edition=2021 -D warnings --test tools/private-ci-admission-v3.rs -o "$RUNNER_TEMP/admission-debug"
+              "$RUNNER_TEMP/admission-debug"
+              rustc --edition=2021 -D warnings --test -C opt-level=3 tools/private-ci-admission-v3.rs -o "$RUNNER_TEMP/admission-release"
+              "$RUNNER_TEMP/admission-release"
+              cargo test --locked --manifest-path tools/private-ci-contract-v3/Cargo.toml
+              cargo test --locked --release --manifest-path tools/private-ci-contract-v3/Cargo.toml
+              cargo clippy --locked --manifest-path tools/private-ci-contract-v3/Cargo.toml --all-targets -- -D warnings
+              ;;
+            governance)
+              bash verification/source-integrity/verify.sh "$EXPECTED_HEAD"
+              bash verification/source-integrity/test.sh
+              rustc --edition=2021 -D warnings --test .github/tests/atto-pr-policy-contract.rs -o "$RUNNER_TEMP/policy-tests"
+              "$RUNNER_TEMP/policy-tests"
+              rustc --edition=2021 -D warnings --test tools/no-python-check.rs -o "$RUNNER_TEMP/no-python-tests"
+              "$RUNNER_TEMP/no-python-tests"
+              rustc --edition=2021 -D warnings tools/no-python-check.rs -o "$RUNNER_TEMP/no-python"
+              git init "$RUNNER_TEMP/baseline"
+              git -C "$RUNNER_TEMP/baseline" -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$BASELINE"
+              git -C "$RUNNER_TEMP/baseline" checkout --detach FETCH_HEAD
+              test "$(git -C "$RUNNER_TEMP/baseline" rev-parse HEAD)" = "$BASELINE"
+              baseline_rc=0
+              "$RUNNER_TEMP/no-python" "$RUNNER_TEMP/baseline" > "$RUNNER_TEMP/baseline.log" 2>&1 || baseline_rc=$?
+              echo "BASELINE_POLICY_EXIT=$baseline_rc"
+              tail -1 "$RUNNER_TEMP/baseline.log"
+              candidate_rc=0
+              "$RUNNER_TEMP/no-python" . > "$RUNNER_TEMP/candidate.log" 2>&1 || candidate_rc=$?
+              echo "CANDIDATE_POLICY_EXIT=$candidate_rc"
+              cat "$RUNNER_TEMP/candidate.log"
+              git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
+              test "$candidate_rc" = 0
+              ;;
+            full)
+              npm test
+              npm run check
+              npm run parity:js
+              npm run parity:numeric-js
+              npm run test:atto-canonical
+              ;;
+          esac
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          git diff --quiet HEAD --
+          test -z "$(git ls-files --others --exclude-standard)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
