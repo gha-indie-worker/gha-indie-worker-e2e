@@ -1,0 +1,63 @@
+name: Atto JS exact stack 843 qualification
+on:
+  push:
+    branches: ['ci/atto-js-stack-843-1ce8e5f0']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [full, focused, browser]
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact public source commit and execute tests
+        env:
+          EXPECTED_HEAD: '1ce8e5f0a96e685d5fbe09f01364ac94c5456592'
+          EXPECTED_TREE: 'b65a7b38b7bc5252a5e79cec0df32671fb7173cd'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git init source
+          cd source
+          git -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.js.git "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          node --version
+          case "$SUITE" in
+            full)
+              npm test
+              npm run check
+              npm run parity:js
+              npm run parity:numeric-js
+              npm run test:atto-canonical
+              ;;
+            focused)
+              for mode in normal jitless; do
+                flags=()
+                if [ "$mode" = jitless ]; then flags+=(--jitless); fi
+                timeout 120s node "${flags[@]}" --test tests/atomic-wait-arbiter-v1.test.mjs tests/checked-atomic-i64-cell-v1.test.mjs tests/atomic-wait-slot-v1.test.mjs
+              done
+              node --test tests/contextual-constructor-plan-exhaustive.test.mjs tests/attached-binding-replacement.test.mjs tests/attached-fixed-binding-differential.test.mjs tests/attached-fixed-binding.test.mjs tests/vrtl-scalar.test.mjs
+              npm run test:attached-struct-v1
+              ;;
+            browser)
+              google-chrome --version
+              npm run test:workers
+              CHROME_BIN=google-chrome npm run test:browser
+              npm run test:core
+              CHROME_BIN=google-chrome npm run test:core-browser
+              ;;
+          esac
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          git diff --quiet HEAD --
+          test -z "$(git ls-files --others --exclude-standard)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
