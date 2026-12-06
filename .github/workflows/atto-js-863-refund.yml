@@ -1,0 +1,34 @@
+name: Atto JS native durable refund process qualification
+on:
+  push:
+    branches: ['ci/atto-js-863-refund-fe6b9bd2']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Execute exact public reference
+        env:
+          HEAD_SHA: 'fe6b9bd26de5d473f1cf43d712759a95e1d18e3f'
+          TREE_SHA: '182f53831046a420195d48eb0c73c69cdb868d6b'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev z3
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" verification/refund_durable_receipt.rs -o "$RUNNER_TEMP/refund"
+            timeout 120s "$RUNNER_TEMP/refund"
+            rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+            "$RUNNER_TEMP/model" refund
+          done
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
