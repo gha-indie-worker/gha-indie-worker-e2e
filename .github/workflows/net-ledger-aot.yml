@@ -1,0 +1,49 @@
+name: Atto exact NET managed and NativeAOT ledger qualification
+on:
+  push:
+    branches: ['qualify/atto-net-ledger-aot-20261205']
+permissions:
+  contents: read
+jobs:
+  managed-and-aot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exact managed and NativeAOT ledger tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs)" = '2bf695acd00b0e76e3b8f50d23d71efbc15fb246'
+          test "$(git hash-object verification/MultiPoolReservationLedger/LedgerValueReceipts.cs)" = 'da96c2b750a05d3a7b9e60aa0fc6b740b564b2b9'
+          test "$(git hash-object verification/MultiPoolReservationLedger/MultiPoolReservationLedger.csproj)" = '182ac99442c012ad0aa8fd58542a76a93a65ee7e'
+          test "$(git hash-object verification/MultiPoolReservationLedger/Program.cs)" = '42f31a6b0b2664b09bcd1edc52b436d3fbd5b023'
+          test "$(git hash-object verification/MultiPoolReservationLedger/LedgerTwoSlots.cs)" = '8abbdd2de487f10d42533d8f28db6cac096ad45b'
+          test "$(git hash-object verification/MultiPoolReservationLedger/trace.mjs)" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          test "$(git hash-object formal/MultiPoolFlatIndex.smt2)" = '9f941dedd8cd632cac5652694d059225553799df'
+          test "$(git hash-object global.json)" = 'ebd0c5d8b48b09a4e74a5c7d5ce485e4eb2b324c'
+          dotnet --info
+          d=verification/MultiPoolReservationLedger
+          node "$d/trace.mjs" generate > "$RUNNER_TEMP/cases"
+          node "$d/trace.mjs" oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          for profile in Debug Release; do
+            dotnet build "$d/MultiPoolReservationLedger.csproj" -c "$profile" --nologo
+            exe="$d/bin/$profile/net8.0/MultiPoolReservationLedger.dll"
+            timeout 180s dotnet "$exe" < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/$profile.trace"
+            cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/$profile.trace"
+            timeout 120s dotnet "$exe" --two-slots | tee "$RUNNER_TEMP/two"
+            grep -Fx 'LEDGER_TWO_SLOTS_PASS histories=250000 second_accepted=86569 both=33594' "$RUNNER_TEMP/two"
+            timeout 120s dotnet "$exe" --value-receipts | tee "$RUNNER_TEMP/value"
+            grep -Fx 'NET_VALUE_RECEIPTS_PASS rounds=100000 allocated=0 races=64 stale_reuse=128' "$RUNNER_TEMP/value"
+          done
+          dotnet publish "$d/MultiPoolReservationLedger.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          exe="$RUNNER_TEMP/native/MultiPoolReservationLedger"
+          file "$exe" | grep -F 'ELF 64-bit'
+          timeout 120s "$exe" --value-receipts | tee "$RUNNER_TEMP/value"
+          grep -Fx 'NET_VALUE_RECEIPTS_PASS rounds=100000 allocated=0 races=64 stale_reuse=128' "$RUNNER_TEMP/value"
+          timeout 180s "$exe" < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/native.trace"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/native.trace"
+          git log -1 --format='CARRIER_HEAD_TREE %H %T'
