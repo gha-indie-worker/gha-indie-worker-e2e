@@ -1,0 +1,74 @@
+name: Diagnostic width and JVM saturation qualification
+on:
+  push:
+    branches: ['ci/diagnostic-width-eight-20261206']
+    paths: ['.github/workflows/diagnostic-width-eight.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: ${{ matrix.backend }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: llvm
+            head: 4de4ab7d93f0f0c125caf7699b2c971f20483a7b
+            tree: fc35df05222fa5746f41e2666f127994ab07f54c
+          - backend: rs
+            head: 99693ef1f1490e395fc7ec8dbf77513f01c36cdb
+            tree: f697df3a4756857d02b5775234c8a482dded364e
+          - backend: wasm
+            head: 006505f122659128d2294f164a16f9c3ad93bc17
+            tree: 6c02ca6f603db309a19e1dd307ca19a9c7d0bcd3
+          - backend: net
+            head: 610e125da1b2a5a2be0275fd2f33a03b189f60fb
+            tree: ffa5b3ec12f137207ddf98b1804532ca97a19a13
+          - backend: forge
+            head: f5793a145ea405475e5139a53f306535f212c2ca
+            tree: bb10f887f2472d9b0b00305ab903017f91e074c6
+          - backend: cranelift
+            head: 4a196de0e79ceeb9f965170524b6a2818ad35d80
+            tree: 9ea843af978295c0be2d44a4c53017e59b22e1e0
+          - backend: js
+            head: cc4fc10a12962d1c2d17ab7a23a4a687c4462b76
+            tree: 03cbd51b0467e5b6aec8f2f824e85a6b19834ec1
+          - backend: java
+            head: b1d17eb4a92f9b9b2f2e4f2836cc3a76210ae184
+            tree: 37d57547a6a982161a0dbed57c825a192a25f42b
+    steps:
+      - name: Execute pinned proof or JVM regression
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          if [ "$BACKEND" = java ]; then
+            test "$(git hash-object src/main/java/dev/oreslang/runtime/TaskOwnedLeases.java)" = 2028f796daf06e508d72188b35f3296ba3ec15a5
+            test "$(git hash-object src/test/java/dev/oreslang/runtime/TaskOwnedLeasesTest.java)" = 3e12e5015bdb6a68d0bdb950e1961ad0fb0a7048
+            export JAVA_HOME="${JAVA_HOME_25_X64:?JDK 25 required}"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            java -version
+            mvn -B -Dtest=TaskOwnedLeasesTest,PhysicalReceiptDiagnosticRefinementTest -Dsurefire.failIfNoSpecifiedTests=true test
+          else
+            workflow=.github/workflows/physical-receipt-diagnostic-bitvectors.yml
+            test "$(git hash-object "$workflow")" = 4f7cbc38f2c4a8e21be99e208cc582cb3f0b4ef0
+            test "$(git hash-object formal/PhysicalReceiptDiagnosticBitvectors.smt2)" = d5f9ec177259a72443e11af05544d32953cc6334
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends z3
+            sed -n '/^        run: |$/,$p' "$workflow" | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/qualify.sh"
+            bash -n "$RUNNER_TEMP/qualify.sh"
+            bash "$RUNNER_TEMP/qualify.sh"
+          fi
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
