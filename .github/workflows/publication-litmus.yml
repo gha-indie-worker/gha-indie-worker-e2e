@@ -1,0 +1,26 @@
+name: Atto publication litmus reference qualification
+on:
+  push:
+    branches: ['qualify/atto-publication-litmus-20261205']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Replay exact named publication obligations
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object formal/atomic_publication_litmus.smt2)" = 'b22014090f3e0f35bdeb59976a0b125399b351a0'
+          test "$(git hash-object formal/replay_atomic_publication_litmus.py)" = '7cc99c17a9fe1434ea3d6bab46915b97e4930917'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          python3 formal/replay_atomic_publication_litmus.py
+          python3 -O formal/replay_atomic_publication_litmus.py
+          git log -1 --format='CARRIER_HEAD_TREE %H %T'

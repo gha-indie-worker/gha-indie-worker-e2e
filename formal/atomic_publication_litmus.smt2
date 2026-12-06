@@ -1,0 +1,41 @@
+; Axiomatic, bounded, two-thread message-passing litmus.
+; W0 initializes payload; W1 writes it before publishing flag F.
+; L reads F (or initial flag); R reads payload after L.
+; Unique publishing write, no other payload writes, no release sequence/ABA.
+; HB/coherence axioms are assumptions, not a mechanization of C++/JMM.
+(set-logic QF_LIA)
+(set-option :timeout 10000)
+(declare-const init Int)
+(declare-const payload Int)
+(declare-const result Int)
+(declare-const read_published Bool)
+(declare-const release Bool)
+(declare-const acquire Bool)
+(declare-const writer_order Bool)
+(declare-const reader_order Bool)
+(declare-const stale Bool)
+(define-fun sw () Bool (and read_published release acquire))
+(define-fun hb () Bool (and writer_order sw reader_order))
+; The payload read chooses one of exactly two writes.
+(define-fun read_relation () Bool (= result (ite stale init payload)))
+; Write-read coherence: if W1 happens-before R, R cannot read W0.
+(define-fun coherence () Bool (=> hb (not stale)))
+(define-fun baseline () Bool (and read_relation coherence (distinct init payload)))
+(echo "release_acquire_forbids_stale")
+(push)(assert baseline)(assert read_published)(assert release)(assert acquire)(assert writer_order)(assert reader_order)(assert stale)(check-sat)(pop)
+(echo "release_acquire_payload_exact")
+(push)(assert baseline)(assert read_published)(assert release)(assert acquire)(assert writer_order)(assert reader_order)(assert (distinct result payload))(check-sat)(pop)
+(echo "published_read_success_feasible")
+(push)(assert baseline)(assert read_published)(assert release)(assert acquire)(assert writer_order)(assert reader_order)(assert (= result payload))(check-sat)(pop)
+(echo "relaxed_publish_stale_witness")
+(push)(assert baseline)(assert read_published)(assert (not release))(assert acquire)(assert writer_order)(assert reader_order)(assert stale)(check-sat)(pop)
+(echo "relaxed_observe_stale_witness")
+(push)(assert baseline)(assert read_published)(assert release)(assert (not acquire))(assert writer_order)(assert reader_order)(assert stale)(check-sat)(pop)
+(echo "initial_flag_read_stale_witness")
+(push)(assert baseline)(assert (not read_published))(assert release)(assert acquire)(assert writer_order)(assert reader_order)(assert stale)(check-sat)(pop)
+(echo "writer_order_removed_mutation")
+(push)(assert baseline)(assert read_published)(assert release)(assert acquire)(assert (not writer_order))(assert reader_order)(assert stale)(check-sat)(pop)
+(echo "reader_order_removed_mutation")
+(push)(assert baseline)(assert read_published)(assert release)(assert acquire)(assert writer_order)(assert (not reader_order))(assert stale)(check-sat)(pop)
+(echo "coherence_removed_mutation")
+(push)(assert read_relation)(assert (distinct init payload))(assert read_published)(assert release)(assert acquire)(assert writer_order)(assert reader_order)(assert stale)(check-sat)(pop)
