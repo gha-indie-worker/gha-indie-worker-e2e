@@ -1,0 +1,33 @@
+name: LLVM borrow admission contract
+on:
+  push:
+    branches: ['ci/atto-llvm-borrow-output-20261206']
+    paths: ['.github/workflows/atto-llvm-borrow-output.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Execute harness and native legacy borrow contract
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 https://github.com/atto-lang/atto-source.llvm.git 992750f3549a346e4055aba63f5a4d1a194624b5
+          git checkout --detach FETCH_HEAD
+          export EXPECTED_HEAD=992750f3549a346e4055aba63f5a4d1a194624b5
+          export SOURCE_SHA="$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = 4c79e7d5a2d97d54137bbb3b91030469a57f69c6
+          test "$(git hash-object .github/workflows/borrow-admission-output-contract.yml)" = ca26be4f96aec6a1cd558ce950af5eee25a1443a
+          test "$(git hash-object .github/workflows/explicit-legacy-borrow-admission.yml)" = e8c7cb99faf7cf09239aa258b5a73c38ba55f0b9
+          sed -n '/^        run: |$/,$p' .github/workflows/borrow-admission-output-contract.yml | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/harness.sh"
+          bash "$RUNNER_TEMP/harness.sh"
+          awk '/^        run: \|$/{active=1;next} active && /^          /{print substr($0,11);next} active{active=0}' .github/workflows/explicit-legacy-borrow-admission.yml > "$RUNNER_TEMP/legacy.sh"
+          bash -n "$RUNNER_TEMP/legacy.sh"
+          bash "$RUNNER_TEMP/legacy.sh"
+          test "$(git rev-parse HEAD^{tree})" = 4c79e7d5a2d97d54137bbb3b91030469a57f69c6
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
