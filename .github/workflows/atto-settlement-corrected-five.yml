@@ -1,0 +1,54 @@
+name: Corrected settlement workflow five backend qualification
+on:
+  push:
+    branches: ['ci/atto-settlement-corrected-five-20261206']
+    paths: ['.github/workflows/atto-settlement-corrected-five.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: ${{ matrix.backend }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: llvm
+            head: c3d5d6a4a6fcdcc0275b2ef430e3b3e5d4b1ae9d
+            tree: 38d50f8938f7cf9d953d88fee66a266dd81a6d6b
+          - backend: rs
+            head: 5c377e404ad9cb69e63aeabb2289b476c2709584
+            tree: 9a6794f4d09c0464617caa19c1400f1101d5220b
+          - backend: wasm
+            head: 314b2a847cdf0ea3f0d68774a791de1a813558ad
+            tree: f5484a175865f48f16db1eeaa52e15da641a689d
+          - backend: java
+            head: c68605211a7e1275abf42cb585d259819376e3ca
+            tree: 8977d55aa590a84bb56c9775b510770e6d316df5
+          - backend: js
+            head: 744709e8b46cec1789d70650d1857c4b774010ae
+            tree: a9da00b7e24c3ee463547e05e6b796440096cd3b
+    steps:
+      - name: Execute corrected pinned workflow against exact public head
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          workflow=.github/workflows/physical-receipt-settlement-parity.yml
+          test "$(git hash-object "$workflow")" = 4f3b017c12c7132286cc04c23b38af7c7fd512a7
+          sed -n '/^        run: |$/,$p' "$workflow" | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/qualify.sh"
+          bash -n "$RUNNER_TEMP/qualify.sh"
+          bash "$RUNNER_TEMP/qualify.sh"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
