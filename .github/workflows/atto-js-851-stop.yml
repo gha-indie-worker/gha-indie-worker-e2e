@@ -1,0 +1,45 @@
+name: Atto JS STOP exact bounded and solver proof
+on:
+  push:
+    branches: ['ci/atto-js-851-stop-0cd6dbaa']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Execute exact public candidate
+        env:
+          HEAD_SHA: '0cd6dbaa5721753b99eef8c853d3cc3fdc95c2e9'
+          TREE_SHA: 'e3eba08a97fb6af7557eacd3d1582ead37157799'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          rustc --edition=2021 -D warnings --test formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model-tests"
+          "$RUNNER_TEMP/model-tests"
+          rustc --edition=2021 -D warnings --test verification/bounded_stop.rs -o "$RUNNER_TEMP/bounded-tests"
+          "$RUNNER_TEMP/bounded-tests"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+            "$RUNNER_TEMP/model" stop
+            rustc --edition=2021 -D warnings -C opt-level="$opt" verification/bounded_stop.rs -o "$RUNNER_TEMP/bounded"
+            "$RUNNER_TEMP/bounded"
+          done
+          test "$(git hash-object formal/CarrierStopExactLength.smt2)" = 02084952b8f2c4ab2fb78623ccaa054f929b5147
+          timeout 60s z3 -smt2 formal/CarrierStopExactLength.smt2 > "$RUNNER_TEMP/length.out" 2> "$RUNNER_TEMP/length.err"
+          test ! -s "$RUNNER_TEMP/length.err"
+          { for i in {1..6}; do echo unsat; done; for i in {1..2}; do echo sat; done; } | diff - "$RUNNER_TEMP/length.out"
+          rustc --edition=2021 -D warnings verification/carrier_stop_exact_length_mutations.rs -o "$RUNNER_TEMP/exact-length"
+          timeout 90s "$RUNNER_TEMP/exact-length"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
