@@ -1,0 +1,102 @@
+name: Rust proof gate and actual native parity
+on:
+  push:
+    branches: ['ci/atto-rust-gate-native-parity-20261206']
+    paths: ['.github/workflows/atto-rust-gate-native-parity.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: ${{ matrix.backend }}-${{ matrix.kind }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: java
+            head: 521d4cb338b03da2ddce612120e5749c58601e37
+            tree: 7eb6b1a45272e10ba49d15fcfce3c639dd499355
+            kind: mutation
+          - backend: js
+            head: b47a4bfc0dc3546bc61a5e03e0b8e6f73075e541
+            tree: 0e85fc5639327cd8b53741ea80bc5545a9bae74a
+            kind: mutation
+          - backend: rs
+            head: fe9f9142a76a8311a749ea25cf8ea3e305284575
+            tree: 28474abbb356c937f0147e555c36902d819a7fae
+            kind: atomic
+          - backend: forge
+            head: 06f8e98f9335a9a3746382e6667e177d9d744166
+            tree: cf9690fb3719400c6dc21f7203bb83e7efcb0de8
+            kind: ledger
+          - backend: cranelift
+            head: 7421470436b589e969f5e1f82476bb0ea232da58
+            tree: a5252862ea2db2fdf02555791a1cd14d9afdc074
+            kind: loom
+    steps:
+      - name: Execute pinned public candidate tests
+        env:
+          BACKEND: ${{ matrix.backend }}
+          EXPECTED_HEAD: ${{ matrix.head }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git fetch --depth=1 "https://github.com/atto-lang/atto-source.$BACKEND.git" "$EXPECTED_HEAD"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          case "$KIND" in
+            mutation)
+              test "$(git hash-object .github/workflows/dynamic-receipt-mutation-gate.yml)" = adfda5153cb94d557b0075ea62ccc1c199035641
+              test "$(git hash-object formal/verify_dynamic_receipt_mutations.rs)" = 9876ad42026f9ed335dcf639b24e260f46941a33
+              test "$(git hash-object formal/ReceiptAdmissionRetirementInduction.smt2)" = a52759de94f1843e4fc2d6946185087ace541f5e
+              test "$(git hash-object formal/PhysicalReceiptDiagnosticBitvectors.smt2)" = d5f9ec177259a72443e11af05544d32953cc6334
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends z3
+              rustc --edition=2021 -D warnings --test formal/verify_dynamic_receipt_mutations.rs -o "$RUNNER_TEMP/tests"
+              "$RUNNER_TEMP/tests" | tee "$RUNNER_TEMP/tests.log"
+              grep -F '10 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/tests.log"
+              for opt in 0 3; do
+                rustc --edition=2021 -D warnings -C opt-level="$opt" formal/verify_dynamic_receipt_mutations.rs -o "$RUNNER_TEMP/proof"
+                "$RUNNER_TEMP/proof" | tee "$RUNNER_TEMP/proof.log"
+                test "$(grep -c '^MUTANT_DETECTED ' "$RUNNER_TEMP/proof.log")" = 14
+              done
+              ;;
+            atomic)
+              test "$(git hash-object .github/workflows/checked-atomic-history.yml)" = 1fee02ef97397b1c03f8f3f1f2bcfd6d1cda9cdb
+              test "$(git hash-object experiments/checked_atomic_history.rs)" = 2604e3258edd2c6070d9a2ec52871e4224792a17
+              sed -n '/^        run: |$/,$p' .github/workflows/checked-atomic-history.yml | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/run.sh"
+              bash "$RUNNER_TEMP/run.sh"
+              ;;
+            ledger)
+              test "$(git hash-object .github/workflows/multi-pool-ledger-v1.yml)" = 641dc24d83d2cac4c1bf5a148e68ce67aef16265
+              sed -n '/^        run: |$/,$p' .github/workflows/multi-pool-ledger-v1.yml | tail -n +2 | sed 's/^          //' > "$RUNNER_TEMP/run.sh"
+              for CXX in g++ clang++; do
+                for OPT in 0 2; do
+                  export CXX OPT
+                  bash "$RUNNER_TEMP/run.sh"
+                done
+              done
+              ;;
+            loom)
+              test "$(git hash-object .github/workflows/multi-pool-ledger-loom.yml)" = b7888140b562efdc31fe6c9db0ed173b44f528e9
+              test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = a57a14ed2c62367a42e0859fe8b2b26d534680a8
+              test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.toml)" = d4abc77e2276066966211b7055273ead964778c4
+              test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.lock)" = 83ae342f0f2c344937aee843cf8b8e3098fff360
+              for opt in 0 3; do
+                rustc --edition 2021 --test -C opt-level="$opt" -D warnings src/multi_pool_reservation_ledger_v1.rs -o "$RUNNER_TEMP/native"
+                "$RUNNER_TEMP/native" | tee "$RUNNER_TEMP/native.log"
+                grep -F '4 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/native.log"
+              done
+              unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+              CARGO_TARGET_DIR="$RUNNER_TEMP/loom-target" cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --lib -- --nocapture | tee "$RUNNER_TEMP/loom.log"
+              grep -F '3 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/loom.log"
+              ;;
+          esac
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
