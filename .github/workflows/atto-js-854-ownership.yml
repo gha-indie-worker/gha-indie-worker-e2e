@@ -1,0 +1,35 @@
+name: Atto JS ownership canonical model Rust replay
+on:
+  push:
+    branches: ['ci/atto-js-854-ownership-7bd7fa22']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify and replay exact public candidate
+        env:
+          HEAD_SHA: '7bd7fa22a4bb141db9fc986209783fb7b12d5b0d'
+          TREE_SHA: '7d1b163e145dae2e557a87e1abb8169a9dba6949'
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git "$HEAD_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          rustc --edition=2021 -D warnings --test formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/tests"
+          "$RUNNER_TEMP/tests"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" formal/replay_abstract_model_suite.rs -o "$RUNNER_TEMP/model"
+            "$RUNNER_TEMP/model" epoch
+            "$RUNNER_TEMP/model" region
+          done
+          test "$(git rev-parse HEAD^{tree})" = "$TREE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          git log -1 --format='SOURCE_HEAD_TREE_AFTER %H %T'
