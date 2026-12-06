@@ -1,0 +1,46 @@
+name: Ordinary CONTROL urgent rank SMT
+on:
+  pull_request:
+    paths: ['formal/OrdinaryControlUrgentRankV1.smt2','.github/workflows/ordinary-control-urgent-rank.yml']
+  push:
+    branches: [main]
+    paths: ['formal/OrdinaryControlUrgentRankV1.smt2','.github/workflows/ordinary-control-urgent-rank.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object 'formal/OrdinaryControlUrgentRankV1.smt2')" = 'bec2ea9f27c82dd825953897b6789468c3571d10'
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const proof=fs.readFileSync('formal/OrdinaryControlUrgentRankV1.smt2','utf8');
+          function run(input){
+            const p=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:30000});
+            assert.equal(p.status,0,p.stdout+p.stderr);assert.equal(p.stderr,'');
+            const r=p.stdout.trim().split(/\r?\n/);
+            assert.equal(r.length,18);assert(r.every(x=>x==='sat'||x==='unsat'));return r;
+          }
+          assert.deepEqual(run(proof),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          for(const [old,replacement,n] of [["ordinary (< b k)","ordinary (<= b k)",4],["(ite c (+ b 1) (ite d 0 b))","(ite c b (ite d 0 b))",5],["(ite c (+ b 1) (ite d 0 b))","(ite c (+ b 1) (ite (or d u) 0 b))",6],["(ite (or (and d (> p 0)) remove) (- p 1) p)","(ite (= op 1) (+ p 1) (ite (or (and d (> p 0)) remove) (- p 1) p))",7],["(or (and d (> p 0)) remove)","(and d (> p 0))",8],["(or (and d (> p 0)) remove)","(or c (and d (> p 0)) remove)",9],["(ite d 0 b)","b",10]]){
+            assert.equal(proof.split(old).length,2,old);
+            assert.equal(run(proof.replace(old,replacement))[n-1],'sat','obligation '+n);
+            console.log('MUTANT_DETECTED obligation='+n);
+          }
+          console.log('ORDINARY_CONTROL_URGENT_RANK_PASS unsat=12 sat=6 mutants=7');
+          JS
+          git diff --exit-code HEAD --
