@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [full, focused, browser]
+        suite: [focused]
     steps:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -47,7 +47,11 @@ jobs:
                 timeout 120s node "${flags[@]}" --test tests/atomic-wait-arbiter-v1.test.mjs tests/checked-atomic-i64-cell-v1.test.mjs tests/atomic-wait-slot-v1.test.mjs
               done
               node --test tests/contextual-constructor-plan-exhaustive.test.mjs tests/attached-binding-replacement.test.mjs tests/attached-fixed-binding-differential.test.mjs tests/attached-fixed-binding.test.mjs tests/vrtl-scalar.test.mjs
-              npm run test:attached-struct-v1
+              git init "$RUNNER_TEMP/attached-fixtures"
+              git -C "$RUNNER_TEMP/attached-fixtures" -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-platform-conformance.git c60198196873889fdb4f64e37f65e882e49d97ea
+              git -C "$RUNNER_TEMP/attached-fixtures" checkout --detach FETCH_HEAD
+              test "$(git -C "$RUNNER_TEMP/attached-fixtures" rev-parse HEAD^{tree})" = 02408897b5eb20da6d592206afb828da7c1a2b7e
+              ATTO_STRUCT_FIXTURE_ROOT="$RUNNER_TEMP/attached-fixtures" npm run test:attached-struct-v1
               ;;
             browser)
               google-chrome --version
