@@ -1,0 +1,49 @@
+name: Four slot free stack induction SMT
+on:
+  pull_request:
+    paths: ['formal/FourSlotFreeStackV1.smt2','.github/workflows/four-slot-free-stack.yml']
+  push:
+    branches: [main]
+    paths: ['formal/FourSlotFreeStackV1.smt2','.github/workflows/four-slot-free-stack.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute induction and mutation controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object 'formal/FourSlotFreeStackV1.smt2')" = '19d9b728f1f4612334ee39c368e8e37b82898162'
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const proof=fs.readFileSync('formal/FourSlotFreeStackV1.smt2','utf8');
+          function run(input){
+            const p=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:30000,maxBuffer:65536});
+            assert.equal(p.status,0,p.stdout+p.stderr);assert.equal(p.stderr,'');
+            const r=p.stdout.trim().split(/\r?\n/);
+            assert.equal(r.length,18);assert(r.every(x=>x==='sat'||x==='unsat'));return r;
+          }
+          assert.deepEqual(run(proof),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          const controls=[["(= op 0) (= rank 0) (= token gen)","(= op 0) true (= token gen)",3],["(= op 0) (= rank 0) (= token gen)","(= op 0) (= rank 0) true",4],["(= rank n) (< gen M)","(> rank 0) (< gen M)",5],["(= rank n) (< gen M)","(= rank n) true",6],["(ite pop_ok (- n 1) n)","(- n 1)",7],["(ite push_ok (+ n 1) (ite pop_ok 0 r0))","(ite push_ok n (ite pop_ok 0 r0))",8],["(ite pop_ok 0 r0)","(ite pop_ok r0 r0)",9],["(and pop_ok (= slot 0))","pop_ok",10],["(ite (and pop_ok (= slot 0)) (+ g0 1) g0)","g0",11]];
+          for(const [old,replacement,n] of controls){
+            assert.equal(proof.split(old).length,2);
+            assert.equal(run(proof.replace(old,replacement))[n-1],'sat');
+            console.log('MUTANT_DETECTED obligation='+n);
+          }
+          console.log('FOUR_SLOT_FREE_STACK_PASS unsat=12 sat=6 mutants=9');
+          JS
+          git diff --exit-code HEAD --

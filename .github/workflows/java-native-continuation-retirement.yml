@@ -1,0 +1,38 @@
+name: java native continuation retirement races
+on:
+  pull_request:
+    paths: ['src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java', 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java', 'src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java', 'verification/NativeContinuationRetirementCheck.java', '.github/workflows/java-native-continuation-retirement.yml']
+  push:
+    branches: [main]
+    paths: ['src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java', 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java', 'src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java', 'verification/NativeContinuationRetirementCheck.java', '.github/workflows/java-native-continuation-retirement.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute deterministic native retirement barriers
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')" = "$(git rev-parse 'HEAD:src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java')"
+          test "$(git hash-object 'src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')" = "$(git rev-parse 'HEAD:src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java')"
+          test "$(git hash-object 'src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java')" = "$(git rev-parse 'HEAD:src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java')"
+          test "$(git hash-object 'verification/NativeContinuationRetirementCheck.java')" = "$(git rev-parse 'HEAD:verification/NativeContinuationRetirementCheck.java')"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+          j=/usr/lib/jvm/java-21-openjdk-amd64/bin
+          "$j/javac" --enable-preview --release 21 -Xlint:all,-preview -Werror -d "$RUNNER_TEMP/classes" src/main/java/dev/atto/runtime/memory/MultiPoolReservationLedgerV1.java src/main/java/dev/atto/runtime/memory/MultiPoolScopedAllocationV1.java src/main/java/dev/oreslang/runtime/ActorContinuationLedger.java verification/NativeContinuationRetirementCheck.java
+          for profile in tiered interpreted; do
+            flags=(); if test "$profile" = interpreted; then flags=(-Xint); fi
+            timeout 120 "$j/java" --enable-preview "${flags[@]}" -cp "$RUNNER_TEMP/classes" dev.oreslang.runtime.NativeContinuationRetirementCheck | tee "$RUNNER_TEMP/$profile.out"
+            grep -Fx 'JAVA_NATIVE_CONTINUATION_RETIREMENT_PASS cases=128 quarantine=64' "$RUNNER_TEMP/$profile.out"
+          done
+          git diff --exit-code HEAD --
