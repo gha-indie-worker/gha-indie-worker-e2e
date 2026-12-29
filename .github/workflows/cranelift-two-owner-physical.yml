@@ -1,0 +1,38 @@
+name: cranelift two-owner physical retirement
+on:
+  pull_request:
+    paths: ['src/multi_pool_reservation_ledger_v1.rs', 'src/multi_pool_scoped_allocation_v1.rs', 'src/select_continuation_fence.rs', 'verification/two_owner_physical.rs', '.github/workflows/cranelift-two-owner-physical.yml']
+  push:
+    branches: [main]
+    paths: ['src/multi_pool_reservation_ledger_v1.rs', 'src/multi_pool_scoped_allocation_v1.rs', 'src/select_continuation_fence.rs', 'verification/two_owner_physical.rs', '.github/workflows/cranelift-two-owner-physical.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute actual two-owner retirement and native scope boundaries
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(git hash-object 'src/multi_pool_reservation_ledger_v1.rs')" = "$(git rev-parse 'HEAD:src/multi_pool_reservation_ledger_v1.rs')"
+          test "$(git hash-object 'src/multi_pool_scoped_allocation_v1.rs')" = "$(git rev-parse 'HEAD:src/multi_pool_scoped_allocation_v1.rs')"
+          test "$(git hash-object 'src/select_continuation_fence.rs')" = "$(git rev-parse 'HEAD:src/select_continuation_fence.rs')"
+          test "$(git hash-object 'verification/two_owner_physical.rs')" = "$(git rev-parse 'HEAD:verification/two_owner_physical.rs')"
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes 'verification/two_owner_physical.rs' -o "$RUNNER_TEMP/two"
+            timeout 120 "$RUNNER_TEMP/two" | tee "$RUNNER_TEMP/opt$opt.out"
+            grep -Fx 'CRANELIFT_TWO_OWNER_PHYSICAL_PASS cases=256 unwind=128' "$RUNNER_TEMP/opt$opt.out"
+          done
+          if rustc --edition=2021 --cfg retire_early 'verification/two_owner_physical.rs' -o "$RUNNER_TEMP/invalid" 2>"$RUNNER_TEMP/denial"; then exit 1; fi
+          grep -F 'error[E0505]' "$RUNNER_TEMP/denial"
+          test ! -e "$RUNNER_TEMP/invalid"
+          echo 'RUST_SCOPED_BORROW_EARLY_DROP_DENIED'
+          git diff --exit-code HEAD --

@@ -35,6 +35,12 @@ public final class MultiPoolScopedAllocationV1 implements AutoCloseable {
         boolean[] chosen = selected.clone();
         long[] sizes = amounts.clone();
         if (chosen.length != sizes.length || fail < 0) return null;
+        Objects.requireNonNull(selected);
+        Objects.requireNonNull(amounts);
+        // Same bounded request metadata profile as the managed native adapter.
+        if (selected.length < 1 || selected.length > 64 || selected.length != amounts.length || fail < 0) return null;
+        boolean[] chosen = selected.clone();
+        long[] sizes = amounts.clone();
         for (int p = 0; p < sizes.length; p++) {
             if (!chosen[p]) sizes[p] = 0;
             if (sizes[p] < 0) return null; // FFM byte size is signed long.

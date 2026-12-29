@@ -1,0 +1,45 @@
+name: Joint weighted cleanup conservation reference
+on:
+  pull_request:
+    paths:
+      - 'formal/joint-weighted-cleanup-conservation-v1.mjs'
+      - 'verification/formal/joint-weighted-cleanup-induction-v1.smt2'
+      - 'verification/formal/arbitrary-inventory-cleanup-induction-v1.smt2'
+      - '.github/workflows/joint-weighted-cleanup-conservation-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'formal/joint-weighted-cleanup-conservation-v1.mjs'
+      - 'verification/formal/joint-weighted-cleanup-induction-v1.smt2'
+      - 'verification/formal/arbitrary-inventory-cleanup-induction-v1.smt2'
+      - '.github/workflows/joint-weighted-cleanup-conservation-v1.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exhaustive bounded reference and controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object formal/joint-weighted-cleanup-conservation-v1.mjs)" = "$(git rev-parse HEAD:formal/joint-weighted-cleanup-conservation-v1.mjs)"
+          timeout 60s node formal/joint-weighted-cleanup-conservation-v1.mjs
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 verification/formal/joint-weighted-cleanup-induction-v1.smt2 > "$RUNNER_TEMP/induction.log"
+          cat "$RUNNER_TEMP/induction.log"
+          { for i in {1..9}; do echo unsat; done; for i in {1..10}; do echo sat; done; } | diff - "$RUNNER_TEMP/induction.log"
+          echo JOINT_WEIGHTED_INDUCTION_9_UNSAT_10_SAT
+          timeout 60s z3 -smt2 verification/formal/arbitrary-inventory-cleanup-induction-v1.smt2 > "$RUNNER_TEMP/arbitrary.log"
+          cat "$RUNNER_TEMP/arbitrary.log"
+          { for i in {1..12}; do echo unsat; done; for i in {1..7}; do echo sat; done; } | diff - "$RUNNER_TEMP/arbitrary.log"
+          echo ARBITRARY_INVENTORY_INDUCTION_12_UNSAT_7_SAT
+          test -z "$(git status --porcelain --untracked-files=all)"
