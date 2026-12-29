@@ -1,0 +1,112 @@
+name: Exact public compiled retirement reentry
+on:
+  pull_request:
+    paths: ['.github/workflows/qualify-compiled-retirement-reentry.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact full public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.wasm.git 98c7a865e4773b7de2e2bc421cc28d8cf48e4bee
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '98c7a865e4773b7de2e2bc421cc28d8cf48e4bee'
+          test "$(git hash-object 'scripts/verify-live-successor-cleanup-browser.mjs')" = '87a390d0acf0180f55ecd553b26100cfaf668db7'
+          test "$(git hash-object '.github/workflows/wasm-live-successor-cleanup.yml')" = '70f2d529e2c0c5736537b1229425c06df719e290'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "98c7a865e4773b7de2e2bc421cc28d8cf48e4bee"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/rust-compiler"
+          git -C "$RUNNER_TEMP/rust-compiler" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.rs.git c5bce7f18ff2a2afadd1d6b96de3098ceb9174dc
+          git -C "$RUNNER_TEMP/rust-compiler" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/rust-compiler" rev-parse HEAD)" = c5bce7f18ff2a2afadd1d6b96de3098ceb9174dc
+          git -C "$RUNNER_TEMP/rust-compiler" log -1 --format='DELEGATED_HEAD_TREE %H %T'
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --manifest-path "$RUNNER_TEMP/rust-compiler/Cargo.toml" --release --lib --target wasm32-unknown-unknown
+          compiler="$RUNNER_TEMP/rust-compiler/target/wasm32-unknown-unknown/release/atto_compiler.wasm"
+          digest=$(sha256sum "$compiler" | cut -d' ' -f1)
+          node scripts/verify-live-successor-cleanup-browser.mjs "$compiler" "$digest" | tee "$RUNNER_TEMP/wasm-receipt"
+          grep -Fx 'BROWSER_LIVE_SUCCESSOR_CLEANUP_PASS histories=576 reuses=2304 stale=16' "$RUNNER_TEMP/wasm-receipt"
+          git diff --exit-code HEAD --
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact full public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.js.git 0036d8f4533d33264ec58894f2338e27694a6f01
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '0036d8f4533d33264ec58894f2338e27694a6f01'
+          test "$(git hash-object 'tests/scheduled-unwind-shared-loop.test.mjs')" = '639a4e0c372b7a2d3aa9aa34bdb9aaf03ea0e4dd'
+          test "$(git hash-object '.github/workflows/js-shared-loop-cleanup.yml')" = '4eee23e2a6ece2bc775e402d3c2bcef355a07d0d'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "0036d8f4533d33264ec58894f2338e27694a6f01"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          node --test tests/scheduled-unwind-shared-loop.test.mjs | tee "$RUNNER_TEMP/js-receipt"
+          grep -F 'JS_SHARED_LOOP_CLEANUP_PASS histories=12600 operations=252000' "$RUNNER_TEMP/js-receipt"
+          grep -F '# fail 0' "$RUNNER_TEMP/js-receipt"
+          grep -F '# skipped 0' "$RUNNER_TEMP/js-receipt"
+          git diff --exit-code HEAD --
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact full public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.forge.git 2909053df70b41d3db7453b5bd7505b0339c51e6
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '2909053df70b41d3db7453b5bd7505b0339c51e6'
+          test "$(git hash-object 'verification/scalar_actor_stage0_guest.cpp')" = '7b9c116ded73b2a624e00c2a7ea7621cfe28d7a0'
+          test "$(git hash-object '.github/workflows/forge-compiled-cohort-retirement.yml')" = 'e2e66ecf3835ba9d840319bc50ab1899a99cf1cc'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "2909053df70b41d3db7453b5bd7505b0339c51e6"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          for profile in release sanitize; do
+            if test "$profile" = release; then args=(--cc gcc --cxx g++); else args=(--cc clang --cxx clang++ --sanitize); fi
+            python3 verification/scalar_actor_stage0_native.py "${args[@]}" | tee "$RUNNER_TEMP/forge-$profile"
+            test "$(grep -Fxc 'FORGE_COMPILED_COHORT_PASS actors=96 stale=48' "$RUNNER_TEMP/forge-$profile")" = 4
+            grep -Fx 'EMITTED_FUEL_BOUNDARY_MATRIX_PASS profiles=5 mutants=2' "$RUNNER_TEMP/forge-$profile"
+          done
+          git diff --exit-code HEAD --
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact full public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.cranelift.git d28baa3c42834c47e4fbb076405e92cbd13ed857
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'd28baa3c42834c47e4fbb076405e92cbd13ed857'
+          test "$(git hash-object 'tests/named_aggregate_aot_allocations.rs')" = '59e08b54f472b27dbf471139e74858d6d3119a16'
+          test "$(git hash-object '.github/workflows/cranelift-compiled-aggregate-reentry.yml')" = '4169e1f4d2adb4145a0f8d696f8c745befdb2f26'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "d28baa3c42834c47e4fbb076405e92cbd13ed857"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          cargo test --locked --test named_aggregate_aot_allocations -- --nocapture | tee "$RUNNER_TEMP/cranelift-receipt"
+          grep -Fx 'CRANELIFT_AGGREGATE_REENTRY_PASS guests=25 invocations=25600 allocation_controls=12' "$RUNNER_TEMP/cranelift-receipt"
+          git diff --exit-code HEAD --

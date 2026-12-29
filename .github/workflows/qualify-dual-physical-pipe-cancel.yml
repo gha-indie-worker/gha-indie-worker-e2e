@@ -1,0 +1,36 @@
+name: Exact public dual physical pipe cancellation
+on:
+  pull_request:
+    paths: ['.github/workflows/qualify-dual-physical-pipe-cancel.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Exact source and native AOT physical cancellation
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.net.git 62aa3bd20323044f43fc84f237f4b8b077d33a51
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '62aa3bd20323044f43fc84f237f4b8b077d33a51'
+          test "$(git hash-object 'verification/Ores.Net.Tests/ActorArenaExternalCompletionSelfTest.cs')" = '350219770ee02dac5e72e12dd8749e396a75b91b'
+          test "$(git hash-object '.github/workflows/net-actual-pipe-retirement.yml')" = 'dea5f1d36f968221f9e410117fae4a6dc75b3357'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "62aa3bd20323044f43fc84f237f4b8b077d33a51"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          dotnet --list-sdks
+          project=verification/Ores.Net.ActorExternalCompletionProbe/Ores.Net.ActorExternalCompletionProbe.csproj
+          dotnet publish "$project" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+          file "$RUNNER_TEMP/native/Ores.Net.ActorExternalCompletionProbe" | grep -F 'ELF 64-bit'
+          timeout 180 "$RUNNER_TEMP/native/Ores.Net.ActorExternalCompletionProbe" | tee "$RUNNER_TEMP/pipe"
+          grep -Fx 'ATTO_NET_PIPE_PHYSICAL_COMPLETION_PASS cycles=32 data=16 eof=16' "$RUNNER_TEMP/pipe"
+          grep -Fx 'ATTO_NET_DUAL_PIPE_PHYSICAL_CANCEL_PASS cycles=32 cancel_first=16 data_first=16' "$RUNNER_TEMP/pipe"
+          grep -Fx 'ATTO_NET_EXTERNAL_COMPLETION_PIN_BEFORE_START_PASS' "$RUNNER_TEMP/pipe"
+          git diff --exit-code HEAD --

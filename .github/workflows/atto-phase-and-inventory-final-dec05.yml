@@ -1,0 +1,57 @@
+name: Exact Forge phase and finite inventory integration
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-phase-and-inventory-final-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.forge.git bd71f6b741550e8e09772bfc485e5a1e6ef66e6d
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = bd71f6b741550e8e09772bfc485e5a1e6ef66e6d
+          test "$(git -C source write-tree)" = 7ba4fbf8abb2052f67104f79111ab5bf0b783054
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Replay material candidate commands
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "bd71f6b741550e8e09772bfc485e5a1e6ef66e6d"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for profile in gcc clang sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; clang) cxx=clang++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 "${flags[@]}" -pthread -Wall -Wextra -Wpedantic -Werror -Ishared -Iruntime verification/continuation_pool_phase_race.cpp -o "$RUNNER_TEMP/race"
+            timeout 120 "$RUNNER_TEMP/race" | tee "$RUNNER_TEMP/$profile"
+            grep -Fx 'NATIVE_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512' "$RUNNER_TEMP/$profile"
+          done
+          git diff --exit-code HEAD --
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact public proof
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git 51324e601856c07bf304753accf9e42ca785b0eb
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 51324e601856c07bf304753accf9e42ca785b0eb
+          test "$(git -C source write-tree)" = c3d628df7060ce3ebc73a042b746a7701f128047
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Verify proof and exact transcript
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ContinuationInventoryPrefixConservation.smt2)" = 9192065b2162f660efa86cabcbac6384890949e6
+          z3 -smt2 formal/ContinuationInventoryPrefixConservation.smt2 | tee "$RUNNER_TEMP/proof"
+          { for i in {1..12}; do echo unsat; done; for i in {1..5}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/proof"
+          git diff --exit-code HEAD --

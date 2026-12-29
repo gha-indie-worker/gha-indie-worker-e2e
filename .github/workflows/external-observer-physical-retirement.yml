@@ -1,0 +1,49 @@
+name: External observer physical retirement SMT
+on:
+  pull_request:
+    paths: ['formal/ExternalObserverPhysicalRetirementV1.smt2','.github/workflows/external-observer-physical-retirement.yml']
+  push:
+    branches: [main]
+    paths: ['formal/ExternalObserverPhysicalRetirementV1.smt2','.github/workflows/external-observer-physical-retirement.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute independent inductive proof and counterexamples
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object 'formal/ExternalObserverPhysicalRetirementV1.smt2')" = '66b5ec0faf64a47130364a250ebeadf30b5d7d79'
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const proof=fs.readFileSync('formal/ExternalObserverPhysicalRetirementV1.smt2','utf8');
+          function run(input){
+            const p=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:30000,maxBuffer:65536});
+            assert.equal(p.status,0,p.stdout+p.stderr);assert.equal(p.stderr,'');
+            const r=p.stdout.trim().split(/\r?\n/);
+            assert.equal(r.length,18);assert(r.every(x=>x==='sat'||x==='unsat'));return r;
+          }
+          assert.deepEqual(run(proof),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          const controls=[["(or complete abort)","(or complete abort observe_cancel)",3],["auth turn held (= current 1)","auth turn held true",4],["turn held (not closed) (= current 0)","turn held true (= current 0)",5],["(not (debt a)) (not (debt b))))","true (not (debt b))))",6],["held closed (not turn) (not (debt a))","held closed true (not (debt a))",7],["(= op 3) auth (= current 2)","(= op 3) true (= current 2)",8],["(ite (or complete abort) 3 p)","(ite abort 3 p)",9],["(and held (not reclaim))","(and held (not reclaim) (not (and ca (= a 2))))",11],["(= op 7) held closed","(= op 7) true closed",12]];
+          for(const [old,replacement,n] of controls){
+            assert.equal(proof.split(old).length,2,old);
+            assert.equal(run(proof.replace(old,replacement))[n-1],'sat','obligation '+n);
+            console.log('MUTANT_DETECTED obligation='+n);
+          }
+          console.log('EXTERNAL_OBSERVER_PHYSICAL_PASS unsat=12 sat=6 mutants=9');
+          JS
+          git diff --exit-code HEAD --

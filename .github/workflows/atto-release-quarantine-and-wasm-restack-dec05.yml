@@ -1,0 +1,86 @@
+name: Release quarantine induction and Wasm exact restack
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-release-quarantine-and-wasm-restack-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch exact public source and verify tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.wasm.git 2e29a5c760de035175c159a2e8a3a4f0c5f44815
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 2e29a5c760de035175c159a2e8a3a4f0c5f44815
+          test "$(git -C source write-tree)" = 52a314cb1f66bfe35bf1dd7bbbc1334adcf2baa6
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute material candidate tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          node tests/pinned-continuation-identity-refinement.mjs | tee "$RUNNER_TEMP/identity.log"
+          grep -F 'WASM_PINNED_IDENTITY_PASS ' "$RUNNER_TEMP/identity.log"
+          node tests/pinned-continuation-lifecycle-product.mjs
+          node --test tests/pinned-continuation-gate.test.mjs tests/pinned-continuation-terminal-loan-fence-20261105.test.mjs
+          git diff --exit-code HEAD --
+  shared:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact public source and tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git 211a0a09e6d22d73e1e9066b0162e2939daee7f0
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 211a0a09e6d22d73e1e9066b0162e2939daee7f0
+          test "$(git -C source write-tree)" = a9746aa2c290116e9f897f80f232309b5a81c3b2
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Execute exact induction and controls
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ContinuationReleaseQuarantineInduction.smt2)" = ec5e1caf369e4710a19132a1056acd3cca9806c6
+          z3 -version
+          z3 -smt2 formal/ContinuationReleaseQuarantineInduction.smt2 | tee "$RUNNER_TEMP/results"
+          { for i in {1..8}; do echo unsat; done; for i in {1..6}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/results"
+          git diff --exit-code HEAD --
+  java:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact public source and tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.java.git c2f3857bd6c80a14fe7a4997903408e3100ed490
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = c2f3857bd6c80a14fe7a4997903408e3100ed490
+          test "$(git -C source write-tree)" = 3800b5dbf2f3e9202b5ad43667e7d91a7228972e
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Execute exact induction and controls
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ContinuationReleaseQuarantineInduction.smt2)" = ec5e1caf369e4710a19132a1056acd3cca9806c6
+          z3 -version
+          z3 -smt2 formal/ContinuationReleaseQuarantineInduction.smt2 | tee "$RUNNER_TEMP/results"
+          { for i in {1..8}; do echo unsat; done; for i in {1..6}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/results"
+          python3 verification/actor_continuation_ledger_mutations.py | tee "$RUNNER_TEMP/mutations"
+          grep -Fx 'JAVA_LEDGER_MUTATION_PASS mutants=4' "$RUNNER_TEMP/mutations"
+          python3 -O verification/actor_continuation_ledger_mutations.py | tee "$RUNNER_TEMP/mutations-opt"
+          diff -u "$RUNNER_TEMP/mutations" "$RUNNER_TEMP/mutations-opt"
+          git diff --exit-code HEAD --
