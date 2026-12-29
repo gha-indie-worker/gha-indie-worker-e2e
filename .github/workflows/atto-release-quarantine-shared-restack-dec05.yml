@@ -1,0 +1,32 @@
+name: Shared continuation release quarantine exact restack
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-release-quarantine-shared-restack-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  shared:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact public source and tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git ed510786148d013a9d190773ea924e1f774315c6
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = ed510786148d013a9d190773ea924e1f774315c6
+          test "$(git -C source write-tree)" = 83a94fdce20aaeb3830fe7df9fcdb753a3f4f315
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Execute exact induction and controls
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ContinuationReleaseQuarantineInduction.smt2)" = ec5e1caf369e4710a19132a1056acd3cca9806c6
+          z3 -version
+          z3 -smt2 formal/ContinuationReleaseQuarantineInduction.smt2 | tee "$RUNNER_TEMP/results"
+          { for i in {1..8}; do echo unsat; done; for i in {1..6}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/results"
+          git diff --exit-code HEAD --

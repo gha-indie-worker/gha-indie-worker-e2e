@@ -1,0 +1,153 @@
+name: Merged runtime tree replay and Cranelift qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-receipt-merged-replay-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [forge, llvm]
+        profile: [gcc, clang, sanitize]
+    steps:
+      - name: Fetch pinned source and verify exact tree
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          case "$BACKEND" in
+            forge) head=91efb95c2b4c6b108607aa1821cfd44467a27a08; tree=bf86db2aad45d5e90baac11b7d56e1de146d9b90;;
+            llvm) head=bbba30ef0c513af1e66fae270801926102203745; tree=e73db3af7976a35ca17add9ff5e26ba4818a3362;;
+            *) exit 1;;
+          esac
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags "https://github.com/atto-lang/atto-source.$BACKEND.git" "$head"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$head"
+          test "$(git -C source write-tree)" = "$tree"
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute actual native fence and independently check receipts
+        working-directory: source
+        env:
+          BACKEND: ${{ matrix.backend }}
+          PROFILE: ${{ matrix.profile }}
+          ASAN_OPTIONS: detect_leaks=1
+        run: |
+          set -euo pipefail
+          case "$BACKEND" in forge) inc=shared;; llvm) inc=src/main/cpp;; *) exit 1;; esac
+          case "$PROFILE" in
+            gcc) cxx=g++; flags=(-O2);;
+            clang) cxx=clang++; flags=(-O2);;
+            sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);;
+            *) exit 1;;
+          esac
+          test "$(git hash-object tests/native_completion_linearizability_test.cpp)" = 65d39bf83d8781f926803b34a4d69dcf2bb4aa3b
+          test "$(git hash-object verification/CompletionIdentityHistoryReceipt.mjs)" = 27d63a57e762f8adbe907d55b0c90a871aa843eb
+          "$cxx" --version
+          "$cxx" -std=c++20 "${flags[@]}" -pthread -Wall -Wextra -Wpedantic -Werror -I"$inc" tests/native_completion_linearizability_test.cpp -o "$RUNNER_TEMP/history"
+          export ATTO_COMPLETION_RECEIPTS="$RUNNER_TEMP/completion-history.ndjson"
+          timeout 120 "$RUNNER_TEMP/history" | tee "$RUNNER_TEMP/history.receipt"
+          node verification/CompletionIdentityHistoryReceipt.mjs --batch native "$ATTO_COMPLETION_RECEIPTS" | tee "$RUNNER_TEMP/checked"
+          grep -Ex 'NATIVE_COMPLETION_LINEARIZABILITY_PASS histories=3072 operations=9216 overlapping_pairs=[1-9][0-9]* mutation_controls=3 positive_controls=1' "$RUNNER_TEMP/history.receipt"
+          grep -Fx 'NATIVE_RELEASE_IDENTITY_PASS ordered_histories=90 additional_operations=270 identity_negative_controls=2 identity_positive_controls=1' "$RUNNER_TEMP/history.receipt"
+          test "$(wc -l < "$ATTO_COMPLETION_RECEIPTS")" = 3162
+          git diff --exit-code HEAD --
+  managed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch pinned source and verify exact tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.net.git 611812314d04753a13bdea92f757bac73d13308e
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 611812314d04753a13bdea92f757bac73d13308e
+          test "$(git -C source write-tree)" = a3871fe0fc3bd52134efeb125a61f70771abe8e9
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute actual managed fence and independently check receipts
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object verification/CompletionLinearizability/Program.cs)" = 730ca560e2fbdffee1e361f6f55ff15193f7303f
+          test "$(git hash-object verification/CompletionIdentityHistoryReceipt.mjs)" = 27d63a57e762f8adbe907d55b0c90a871aa843eb
+          export ATTO_COMPLETION_RECEIPTS="$RUNNER_TEMP/completion-history.ndjson"
+          dotnet run --project verification/CompletionLinearizability/CompletionLinearizability.csproj -c Release | tee "$RUNNER_TEMP/history.receipt"
+          node verification/CompletionIdentityHistoryReceipt.mjs --batch managed "$ATTO_COMPLETION_RECEIPTS" | tee "$RUNNER_TEMP/checked"
+          grep -Ex 'MANAGED_COMPLETION_LINEARIZABILITY_PASS histories=3072 operations=9216 overlapping_pairs=[1-9][0-9]* mutation_controls=3 positive_controls=1' "$RUNNER_TEMP/history.receipt"
+          grep -Fx 'MANAGED_RELEASE_IDENTITY_PASS overlapping_scenarios=768 overlapping_pairs=2304 ordered_histories=90 additional_operations=2574 identity_negative_controls=2 identity_positive_controls=1' "$RUNNER_TEMP/history.receipt"
+          test "$(wc -l < "$ATTO_COMPLETION_RECEIPTS")" = 3930
+          git diff --exit-code HEAD --
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify exact public candidate
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git 02fad580b8cf992055ad44562484fbc49bbe86dd
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 02fad580b8cf992055ad44562484fbc49bbe86dd
+          test "$(git -C source write-tree)" = 86b4f1a0b3cb734626c81c11e54f3c0afe00e21d
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute real JS fence and independent checker
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object verification/CompletionIdentityHistoryReceipt.mjs)" = 27d63a57e762f8adbe907d55b0c90a871aa843eb
+          node --test tests/completion-identity-ordered.test.mjs | tee "$RUNNER_TEMP/history.log"
+          grep -Fx '# JS_ORDERED_IDENTITY_PASS histories=90 operations=270 wrong_returns=90 wrong_finals=90' "$RUNNER_TEMP/history.log"
+          node --test tests/select-continuation-execution-lease.test.mjs tests/select-continuation-fence.test.mjs
+          git diff --exit-code HEAD --
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify exact public candidate
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.cranelift.git 053ddcd053dc5c5c649ad2cac7ad6c43d565b5ef
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 053ddcd053dc5c5c649ad2cac7ad6c43d565b5ef
+          test "$(git -C source write-tree)" = e09c7beeabb17b1d1d0fa1d3388a50581b24f4ad
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute real fence and independent boolean checker
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object verification/CompletionIdentityHistoryReceipt.mjs)" = 27d63a57e762f8adbe907d55b0c90a871aa843eb
+          for opt in 0 3; do
+            rustc --edition=2021 --test -D warnings -C opt-level="$opt" -C overflow-checks=yes src/select_continuation_fence.rs -o "$RUNNER_TEMP/history"
+            export ATTO_COMPLETION_RECEIPTS="$RUNNER_TEMP/receipts-$opt.ndjson"
+            timeout 120 "$RUNNER_TEMP/history" actual_identity_receipts --ignored --nocapture | tee "$RUNNER_TEMP/history-$opt.log"
+            grep -Fx 'CRANELIFT_IDENTITY_RECEIPTS_PASS histories=3930 operations=11790 forced_overlap=768 ordered=90' "$RUNNER_TEMP/history-$opt.log"
+            test "$(wc -l < "$ATTO_COMPLETION_RECEIPTS")" = 3930
+            node verification/CompletionIdentityHistoryReceipt.mjs --batch managed "$ATTO_COMPLETION_RECEIPTS"
+          done
+          git diff --exit-code HEAD --
+      - name: Check candidate formatting
+        working-directory: source
+        run: |
+          set -euo pipefail
+          rustfmt --edition 2021 --check src/select_continuation_identity_tests.rs

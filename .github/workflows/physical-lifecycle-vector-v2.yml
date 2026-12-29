@@ -1,0 +1,30 @@
+name: Physical lifecycle vector v2 reference
+on:
+  pull_request:
+    paths: ['formal/actor-physical-lifecycle-vector-v2.mjs', '.github/workflows/physical-lifecycle-vector-v2.yml']
+  push:
+    branches: [main]
+    paths: ['formal/actor-physical-lifecycle-vector-v2.mjs', '.github/workflows/physical-lifecycle-vector-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact head vector and full-width negative controls
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git hash-object 'formal/actor-physical-lifecycle-vector-v2.mjs')" = '937bc7c52fadbb341f90cd13173b7d45d8f072e1'
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(node 'formal/actor-physical-lifecycle-vector-v2.mjs' --self-test)" = '{"positive":7,"negative":20,"interleavings":252}'
+          printf '%s\n' '{"version":2,"capacity":["18446744073709551615","0"],"events":[{"op":"reserve","receipt":"r","actor":"a","generation":"18446744073709551615","charge":["18446744073709551615","0"]},{"op":"close","receipt":"r","reason":"rollback"},{"op":"release_begin","receipt":"r"},{"op":"release_end","receipt":"r"},{"op":"settle","receipt":"r"}]}' | node 'formal/actor-physical-lifecycle-vector-v2.mjs' | grep -Fx '{"receipts":1,"events":5}'
+          if printf '%s\n' '{"version":2,"capacity":["1"],"events":[]}' | node 'formal/actor-physical-lifecycle-vector-v2.mjs'; then exit 1; fi
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'PHYSICAL_VECTOR_V2_PASS positive=7 negative=20 interleavings=252'
