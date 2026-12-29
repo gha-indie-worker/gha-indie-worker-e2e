@@ -12,8 +12,10 @@ struct Bucket {
 
 impl Bucket {
     fn new(capacity: f64, refill_per_second: f64) -> Result<Self, &'static str> {
-        if !capacity.is_finite() || capacity <= 0.0
-            || !refill_per_second.is_finite() || refill_per_second <= 0.0
+        if !capacity.is_finite()
+            || capacity <= 0.0
+            || !refill_per_second.is_finite()
+            || refill_per_second <= 0.0
         {
             return Err("bad_config");
         }
@@ -26,12 +28,7 @@ impl Bucket {
         })
     }
 
-    fn admit(
-        &mut self,
-        tenant: &str,
-        now_ms: i64,
-        cost: f64,
-    ) -> Result<(bool, u64), &'static str> {
+    fn admit(&mut self, tenant: &str, now_ms: i64, cost: f64) -> Result<(bool, u64), &'static str> {
         if tenant.trim().is_empty()
             || now_ms < 0
             || !cost.is_finite()
@@ -88,7 +85,10 @@ fn retry_after_is_bounded() {
     let mut bucket = Bucket::new(2.0, 0.001).expect("valid bucket");
     assert_eq!(bucket.admit("tenant-a", 0, 1.0), Ok((true, 0)));
     assert_eq!(bucket.admit("tenant-a", 0, 1.0), Ok((true, 0)));
-    assert_eq!(bucket.admit("tenant-a", 0, 1.0), Ok((false, MAX_RETRY_AFTER_MS)));
+    assert_eq!(
+        bucket.admit("tenant-a", 0, 1.0),
+        Ok((false, MAX_RETRY_AFTER_MS))
+    );
 }
 
 #[test]
@@ -113,7 +113,10 @@ fn malformed_requests_and_configuration_fail_closed() {
     assert_eq!(bucket.admit("tenant-a", -1, 1.0), Err("bad_request"));
     assert_eq!(bucket.admit("tenant-a", 0, 0.0), Err("bad_request"));
     assert_eq!(bucket.admit("tenant-a", 0, f64::NAN), Err("bad_request"));
-    assert_eq!(bucket.admit("tenant-a", 0, f64::INFINITY), Err("bad_request"));
+    assert_eq!(
+        bucket.admit("tenant-a", 0, f64::INFINITY),
+        Err("bad_request")
+    );
     assert_eq!(bucket.admit("tenant-a", 0, 2.0), Err("bad_request"));
 
     // Rejected requests do not consume tokens or advance the tenant clock.
