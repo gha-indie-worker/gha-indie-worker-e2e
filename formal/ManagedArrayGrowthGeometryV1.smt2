@@ -1,0 +1,116 @@
+; Abstract geometry of the compiled managed Array profile.
+; Physical reservation is a fixed 31 cells (248 bytes). Growth retains
+; old extents in the logical budget until scope close. No allocator/refinement theorem.
+(set-logic QF_LIA)
+(declare-const cap Int)
+(declare-const len Int)
+(declare-const base Int)
+(declare-const used Int)
+(declare-const budget Int)
+(declare-const idx Int)
+(declare-const i Int)
+(declare-const j Int)
+(define-fun valid ((c Int)(n Int)(b Int)(u Int)) Bool
+ (and (or (= c 1) (= c 2) (= c 4) (= c 8) (= c 16))
+ (<= 0 n c) (= b (- c 1)) (= u (- (* 2 c) 1))
+ (<= (* 8 u) budget 248)))
+(assert (valid cap len base used))
+(assert (<= (- 9223372036854775808) idx 9223372036854775807))
+(define-fun grow () Bool (and (= len cap) (< cap 16) (<= (* 8 (+ used (* 2 cap))) budget)))
+(define-fun append () Bool (or (< len cap) grow))
+(define-fun nc () Int (ite grow (* 2 cap) cap))
+(define-fun nb () Int (ite grow used base))
+(define-fun nu () Int (ite grow (+ used (* 2 cap)) used))
+(define-fun nn () Int (ite append (+ len 1) len))
+(define-fun offset () Int (+ nb len))
+(define-fun index_ok () Bool (and (<= 0 idx) (< idx len)))
+; 1 base
+(push)
+(assert (not (valid 1 0 0 1)))
+(check-sat)
+(pop)
+; 2 induction
+(push)
+(assert (not (valid nc nn nb nu)))
+(check-sat)
+(pop)
+; 3 failed growth stutters
+(push)
+(assert (and (not append) (or (distinct nc cap) (distinct nn len) (distinct nb base) (distinct nu used))))
+(check-sat)
+(pop)
+; 4 accepted append writes only inside newly active extent
+(push)
+(assert (and append (or (< offset nb) (>= offset (+ nb nc)) (>= offset 31))))
+(check-sat)
+(pop)
+; 5 accepted append respects logical budget
+(push)
+(assert (and append (> (* 8 nu) budget)))
+(check-sat)
+(pop)
+; 6 old and destination extents disjoint during growth
+(push)
+(assert (and grow (<= 0 i) (< i cap) (<= 0 j) (< j cap) (= (+ base i) (+ nb j))))
+(check-sat)
+(pop)
+; 7 distinct copy indices do not alias
+(push)
+(assert (and grow (<= 0 i) (< i cap) (<= 0 j) (< j cap) (distinct i j) (= (+ nb i) (+ nb j))))
+(check-sat)
+(pop)
+; 8 append cannot exceed maximum capacity
+(push)
+(assert (and (= len 16) append))
+(check-sat)
+(pop)
+; 9 admitted index fits current active extent
+(push)
+(assert (and index_ok (or (< (+ base idx) base) (>= (+ base idx) (+ base len)) (>= (+ base idx) 31))))
+(check-sat)
+(pop)
+; 10 64-bit negative or out-of-range index rejected
+(push)
+(assert (and index_ok (or (< idx 0) (>= idx len))))
+(check-sat)
+(pop)
+; 11 copied destination precedes appended cell
+(push)
+(assert (and grow (<= 0 i) (< i cap) (>= (+ nb i) offset)))
+(check-sat)
+(pop)
+; 12 growth increases cumulative cell consumption by exactly next capacity
+(push)
+(assert (and grow (distinct (- nu used) nc)))
+(check-sat)
+(pop)
+; 13 exact 248-byte fit
+(push)
+(assert (and (= cap 8) (= budget 248) grow (= nu 31)))
+(check-sat)
+(pop)
+; 14 one-byte-short denial
+(push)
+(assert (and (= cap 8) (= len 8) (= budget 247) (not append)))
+(check-sat)
+(pop)
+; 15 lawful first append
+(push)
+(assert (and (= cap 1) (= len 0) (= budget 8) append))
+(check-sat)
+(pop)
+; 16 max index denial
+(push)
+(assert (and (= idx 9223372036854775807) (not index_ok)))
+(check-sat)
+(pop)
+; 17 min index denial
+(push)
+(assert (and (= idx (- 9223372036854775808)) (not index_ok)))
+(check-sat)
+(pop)
+; 18 last legal cell
+(push)
+(assert (and (= cap 16) (= len 16) index_ok (= (+ base idx) 30)))
+(check-sat)
+(pop)

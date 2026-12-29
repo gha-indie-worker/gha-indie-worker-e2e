@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::{
     GoogleOidcPolicy, VerificationError, VerifiedGoogleOidcClaims, mint_private_hop_v2,
-    verify_slack_request, verify_zendesk_request, validate_verified_google_oidc_claims,
+    validate_verified_google_oidc_claims, verify_slack_request, verify_zendesk_request,
 };
 
 const MAX_ROUTE_KEY_BYTES: usize = 320;
@@ -72,10 +72,7 @@ impl fmt::Debug for RotatingSecret {
         formatter
             .debug_struct("RotatingSecret")
             .field("current", &"<redacted>")
-            .field(
-                "previous",
-                &self.previous.as_ref().map(|_| "<redacted>"),
-            )
+            .field("previous", &self.previous.as_ref().map(|_| "<redacted>"))
             .finish()
     }
 }
@@ -211,12 +208,7 @@ where
         )
     })?;
 
-    finish_ingress(
-        route,
-        now_unix_seconds,
-        ingress.raw_body,
-        private_hop_key,
-    )
+    finish_ingress(route, now_unix_seconds, ingress.raw_body, private_hop_key)
 }
 
 pub fn verify_zendesk_and_mint<A, S>(
@@ -252,12 +244,7 @@ where
         )
     })?;
 
-    finish_ingress(
-        route,
-        now_unix_seconds,
-        ingress.raw_body,
-        private_hop_key,
-    )
+    finish_ingress(route, now_unix_seconds, ingress.raw_body, private_hop_key)
 }
 
 pub fn verify_gmail_and_mint<A>(
@@ -292,12 +279,7 @@ where
     validate_verified_google_oidc_claims(ingress.verified_claims, &policy, now_unix_seconds)
         .map_err(ServiceError::Verification)?;
 
-    finish_ingress(
-        route,
-        now_unix_seconds,
-        ingress.raw_body,
-        private_hop_key,
-    )
+    finish_ingress(route, now_unix_seconds, ingress.raw_body, private_hop_key)
 }
 
 fn map_backend(error: BackendError) -> ServiceError {
@@ -323,9 +305,7 @@ where
         return Ok(None);
     };
 
-    if route.provider != provider
-        || route.route_kind != route_kind
-        || route.route_key != route_key
+    if route.provider != provider || route.route_kind != route_kind || route.route_key != route_key
     {
         return Err(ServiceError::RouteAuthorityMismatch);
     }
@@ -386,10 +366,7 @@ fn validate_gmail_mailbox(value: &str) -> Result<(), ServiceError> {
     Ok(())
 }
 
-fn verify_with_rotation<F>(
-    secret: &RotatingSecret,
-    verify: F,
-) -> Result<(), ServiceError>
+fn verify_with_rotation<F>(secret: &RotatingSecret, verify: F) -> Result<(), ServiceError>
 where
     F: Fn(&[u8]) -> Result<(), VerificationError>,
 {
@@ -512,7 +489,13 @@ mod tests {
     fn slack_accepts_previous_provider_secret_during_rotation_and_mints_v2() {
         let authority = StaticAuthority {
             routes: vec![
-                route("slack", "slack_team", "T1DC2JH3J", "tenant-a", "integration-a"),
+                route(
+                    "slack",
+                    "slack_team",
+                    "T1DC2JH3J",
+                    "tenant-a",
+                    "integration-a",
+                ),
                 route(
                     "slack",
                     "slack_enterprise",

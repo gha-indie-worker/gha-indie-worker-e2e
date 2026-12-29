@@ -1,0 +1,61 @@
+name: Physical trace vector-to-scalar refinement SMT
+on:
+  pull_request:
+    paths: ['formal/PhysicalTraceVectorProjectionV1.smt2', '.github/workflows/physical-trace-vector-projection.yml']
+  push:
+    branches: [main]
+    paths: ['formal/PhysicalTraceVectorProjectionV1.smt2', '.github/workflows/physical-trace-vector-projection.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute exact model, witnesses and controlled mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(git hash-object 'formal/PhysicalTraceVectorProjectionV1.smt2')" = '3428184fdc234cc8e3aa0f488ee9196f79bf87c1'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const proof=fs.readFileSync('formal/PhysicalTraceVectorProjectionV1.smt2','utf8');
+          function run(input){
+            const p=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:30000,maxBuffer:65536});
+            assert.equal(p.status,0);assert.equal(p.stderr,'');
+            const r=p.stdout.trim().split(/\r?\n/);
+            assert.equal(r.length,17);assert(r.every(x=>x==='sat'||x==='unsat'));
+            return r;
+          }
+          const baseline=run(proof);
+          assert.deepEqual(baseline,[...Array(10).fill('unsat'),...Array(7).fill('sat')]);
+          const controls=[
+            ['(<= (+ d0 r0) c0)','true',2],
+            ['(define-fun settle () Bool (and (= op 2) active released))','(define-fun settle () Bool (and (= op 2) active true))',6],
+            ['(+ used r0 r1)','(+ used r0)',3],
+            ['(define-fun next0 () Int (ite reserve r0 (ite settle 0 q0)))','(define-fun next0 () Int (ite reserve r0 (ite (or settle mark) 0 q0)))',5],
+            ['(define-fun next1 () Int (ite reserve r1 (ite settle 0 q1)))','(define-fun next1 () Int (ite reserve r1 q1))',7],
+            ['(<= next_epoch SAFE)))','true))',10]
+          ];
+          for(const [old,replacement,obligation] of controls){
+            assert.equal(proof.split(old).length,2);
+            const changed=proof.replace(old,replacement);
+            assert.equal(run(changed)[obligation-1],'sat');
+            console.log('MUTANT_DETECTED obligation='+obligation);
+          }
+          console.log('PHYSICAL_TRACE_VECTOR_PROJECTION_PASS unsat=10 sat=7 mutants=6');
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"

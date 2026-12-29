@@ -1,0 +1,1 @@
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["hex","pretty_assertions","proc_macro2","quote","schemars","serde","serde_json","sha2","thiserror","toml","walkdir"]}
