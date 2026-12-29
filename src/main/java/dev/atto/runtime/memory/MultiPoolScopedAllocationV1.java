@@ -32,6 +32,9 @@ public final class MultiPoolScopedAllocationV1 implements AutoCloseable {
     static MultiPoolScopedAllocationV1 open(
             MultiPoolReservationLedgerV1 ledger, boolean[] selected, long[] amounts, int fail) {
         Objects.requireNonNull(ledger);
+        boolean[] chosen = selected.clone();
+        long[] sizes = amounts.clone();
+        if (chosen.length != sizes.length || fail < 0) return null;
         Objects.requireNonNull(selected);
         Objects.requireNonNull(amounts);
         // Same bounded request metadata profile as the managed native adapter.
