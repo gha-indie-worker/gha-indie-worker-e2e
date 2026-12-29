@@ -1,0 +1,58 @@
+name: Physical vector V2 pin induction SMT
+on:
+  pull_request:
+    paths: ['formal/PhysicalVectorV2PinInduction.smt2', '.github/workflows/physical-vector-v2-pin-induction.yml']
+  push:
+    branches: [main]
+    paths: ['formal/PhysicalVectorV2PinInduction.smt2', '.github/workflows/physical-vector-v2-pin-induction.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute induction and specific counterexample mutations
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(git hash-object 'formal/PhysicalVectorV2PinInduction.smt2')" = 'ea0222110a78bcd4e530cc61f89fa537680564a8'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 --version
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {spawnSync} from 'node:child_process';
+          const proof=fs.readFileSync('formal/PhysicalVectorV2PinInduction.smt2','utf8');
+          function run(input){
+            const p=spawnSync('z3',['-in'],{input,encoding:'utf8',timeout:30000,maxBuffer:65536});
+            assert.equal(p.status,0);assert.equal(p.stderr,'');
+            const r=p.stdout.trim().split(/\r?\n/);
+            assert.equal(r.length,18);assert(r.every(x=>x==='sat'||x==='unsat'));
+            return r;
+          }
+          assert.deepEqual(run(proof),[...Array(12).fill('unsat'),...Array(6).fill('sat')]);
+          const controls=[
+            ['(not published) (= l0 q0) (= l1 q1)))','(not published) (= l0 q0) true))',3],
+            ['closed (not running) (= pins 0) (not releasing)','closed (not running) true (not releasing)',4],
+            ['(= op 12) releasing (= l0 0) (= l1 0)','(= op 12) releasing (= l0 0) true',5],
+            ['(= op 13) released (not settled)','(= op 13) true (not settled)',6],
+            ['(= op 3) published (not closed) (not running)','(= op 3) published true (not running)',7],
+            ['(not running) (< epoch M)))','(not running) true))',11],
+            ['(= op 6) auth (> pins 0)','(= op 6) true (> pins 0)',12]
+          ];
+          for(const [old,replacement,n] of controls){
+            assert.equal(proof.split(old).length,2);
+            assert.equal(run(proof.replace(old,replacement))[n-1],'sat');
+            console.log('MUTANT_DETECTED obligation='+n);
+          }
+          console.log('VECTOR_V2_PIN_INDUCTION_PASS unsat=12 sat=6 mutants=7');
+          JS
+          test -z "$(git status --porcelain --untracked-files=all)"

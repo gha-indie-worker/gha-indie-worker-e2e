@@ -1,0 +1,43 @@
+name: net native continuation retirement races
+on:
+  pull_request:
+    paths: ['runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs', 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs', 'runtime/Ores.Net.Runtime/SelectContinuationFence.cs', 'verification/NativeContinuationRetirement/Program.cs', 'verification/NativeContinuationRetirement/NativeContinuationRetirement.csproj', '.github/workflows/net-native-continuation-retirement.yml']
+  push:
+    branches: [main]
+    paths: ['runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs', 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs', 'runtime/Ores.Net.Runtime/SelectContinuationFence.cs', 'verification/NativeContinuationRetirement/Program.cs', 'verification/NativeContinuationRetirement/NativeContinuationRetirement.csproj', '.github/workflows/net-native-continuation-retirement.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute deterministic native retirement barriers
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = "$(git rev-parse 'HEAD:runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')"
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = "$(git rev-parse 'HEAD:runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')"
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/SelectContinuationFence.cs')" = "$(git rev-parse 'HEAD:runtime/Ores.Net.Runtime/SelectContinuationFence.cs')"
+          test "$(git hash-object 'verification/NativeContinuationRetirement/Program.cs')" = "$(git rev-parse 'HEAD:verification/NativeContinuationRetirement/Program.cs')"
+          test "$(git hash-object 'verification/NativeContinuationRetirement/NativeContinuationRetirement.csproj')" = "$(git rev-parse 'HEAD:verification/NativeContinuationRetirement/NativeContinuationRetirement.csproj')"
+          d=verification/NativeContinuationRetirement
+          for profile in Debug Release NativeAOT; do
+            if test "$profile" = NativeAOT; then
+              dotnet publish "$d/NativeContinuationRetirement.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+              file "$RUNNER_TEMP/native/NativeContinuationRetirement" | grep -F 'ELF 64-bit'
+              cmd=("$RUNNER_TEMP/native/NativeContinuationRetirement")
+            else
+              dotnet build "$d/NativeContinuationRetirement.csproj" -c "$profile" --nologo
+              cmd=(dotnet "$d/bin/$profile/net8.0/NativeContinuationRetirement.dll")
+            fi
+            timeout 120 "${cmd[@]}" | tee "$RUNNER_TEMP/$profile.out"
+            grep -Fx 'NET_NATIVE_CONTINUATION_RETIREMENT_PASS cases=96 cancellation=32 exception=32' "$RUNNER_TEMP/$profile.out"
+          done
+          git diff --exit-code HEAD --

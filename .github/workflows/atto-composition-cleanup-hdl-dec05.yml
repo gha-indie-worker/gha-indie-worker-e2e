@@ -1,0 +1,104 @@
+name: Composition proof compiled cleanup mutants and HDL qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-composition-cleanup-hdl-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  composition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch exact public source and verify root tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git acf3eec2a71d1c9986c75e6381758cfe3f793928
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = acf3eec2a71d1c9986c75e6381758cfe3f793928
+          test "$(git -C source write-tree)" = d39894a4560d358fd5b1f9853d0a3176fef7724d
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Execute proof and exact controls
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ContinuationTwoPoolStopComposition.smt2)" = 0fb0fc960f0da0f05e9ff8f3bd949f37e3c45f60
+          z3 -smt2 formal/ContinuationTwoPoolStopComposition.smt2 | tee "$RUNNER_TEMP/results"
+          { for i in {1..10}; do echo unsat; done; for i in {1..6}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/results"
+          git diff --exit-code HEAD --
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch exact public source and verify root tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.rs.git 67c830ccbe1775266975b9f2c5e0a95ccbb80e79
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 67c830ccbe1775266975b9f2c5e0a95ccbb80e79
+          test "$(git -C source write-tree)" = 5ae167b37b5b206f32f3e7886191f2e65dc9e564
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute material exact-source tests
+        working-directory: source
+        env:
+          EXPECTED_HEAD: 67c830ccbe1775266975b9f2c5e0a95ccbb80e79
+        run: |
+          set -euo pipefail
+          python3 verification/task_cleanup_emission_mutations.py | tee "$RUNNER_TEMP/mutants"
+          grep -Fx 'RUST_CLEANUP_EMITTER_MUTATION_PASS mutants=4' "$RUNNER_TEMP/mutants"
+          git diff --exit-code HEAD --
+  hdl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch exact public source and verify root tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.hdl.git 3c28276bddb8b840d912c3dab1a63682f9e17b8d
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 3c28276bddb8b840d912c3dab1a63682f9e17b8d
+          test "$(git -C source write-tree)" = ee765b1de89a7e82beb6c45a3c5addc0389ec811
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute material exact-source tests
+        working-directory: source
+        env:
+          EXPECTED_HEAD: 3c28276bddb8b840d912c3dab1a63682f9e17b8d
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends iverilog yosys z3
+          test "$(git hash-object formal/MultiPoolLedgerWord.smt2)" = d292571f2482dcb2be831e5d8f46a3f9e27fceed
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';import {execFileSync} from 'node:child_process';
+          const s=fs.readFileSync('formal/MultiPoolLedgerWord.smt2','utf8');
+          const solve=x=>execFileSync('z3',['-in'],{input:x,encoding:'utf8',timeout:60000}).trim().split(/\r?\n/);
+          assert.deepEqual(solve(s),[...Array(10).fill('unsat'),...Array(5).fill('sat')]);
+          for(const [old,replacement,q] of [['(bvule a1 (bvsub cap1 u1))','true',1],['(distinct g max) (bvule a0','true (bvule a0',4],['(= h g)','true',5],['reserve selected (not active)','reserve (not active)',8],['(not reserve) active (= h g)','(not reserve) (= h g)',9]]){
+            assert(s.includes(old));const r=solve(s.replace(old,replacement));assert.equal(r.length,15);assert.equal(r[q-1],'sat');console.log('DETECTED',q);
+          }
+          console.log('HDL_WORD_PROOF_PASS unsat=10 sat=5 mutations=5');
+          JS
+          node tests/formal/multi-pool-ledger-vectors.mjs check
+          node tests/formal/multi-pool-ledger-vectors.mjs vectors > "$RUNNER_TEMP/vectors"
+          iverilog -g2012 -s multi_pool_ledger_tb -o "$RUNNER_TEMP/rtl" rtl/atto_multi_pool_ledger.sv tests/formal/multi-pool-ledger-tb.sv
+          vvp "$RUNNER_TEMP/rtl" +vectors="$RUNNER_TEMP/vectors" | tee "$RUNNER_TEMP/pass"
+          grep -Fx 'HDL_LEDGER_PASS rows=62780' "$RUNNER_TEMP/pass"
+          for m in 1 2 3; do
+            iverilog -g2012 -s multi_pool_ledger_tb -Pmulti_pool_ledger_tb.MUTANT="$m" -o "$RUNNER_TEMP/mutant" rtl/atto_multi_pool_ledger.sv tests/formal/multi-pool-ledger-tb.sv
+            if vvp "$RUNNER_TEMP/mutant" +vectors="$RUNNER_TEMP/vectors" > "$RUNNER_TEMP/mutant.log" 2>&1; then exit 1; fi
+            grep -F LEDGER_MISMATCH "$RUNNER_TEMP/mutant.log"
+          done
+          yosys -Q -p 'read_verilog -sv rtl/atto_multi_pool_ledger.sv; hierarchy -check -top atto_multi_pool_ledger; synth -top atto_multi_pool_ledger; check -assert; stat'
+          git diff --exit-code HEAD --

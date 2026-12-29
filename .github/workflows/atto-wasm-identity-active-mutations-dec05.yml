@@ -1,0 +1,32 @@
+name: Wasm active identity mutation exact qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-wasm-identity-active-mutations-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact public source and tree
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.wasm.git b6a803b3696a07132def1403c8e4f983d574aec4
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = b6a803b3696a07132def1403c8e4f983d574aec4
+          test "$(git -C source write-tree)" = cf8bfa974eec7214e39d54ccf05ce4ff82d7b1cb
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute actual host gate and active mutations
+        working-directory: source
+        run: |
+          set -euo pipefail
+          python3 verification/pinned_continuation_identity_mutations.py | tee "$RUNNER_TEMP/mutants"
+          grep -Fx 'WASM_PINNED_MUTATION_PASS mutants=4' "$RUNNER_TEMP/mutants"
+          python3 -O verification/pinned_continuation_identity_mutations.py | tee "$RUNNER_TEMP/mutants-opt"
+          diff -u "$RUNNER_TEMP/mutants" "$RUNNER_TEMP/mutants-opt"
+          git diff --exit-code HEAD --

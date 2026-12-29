@@ -1,0 +1,39 @@
+name: Actual multi-pool Loom history refinement
+on:
+  pull_request:
+    paths:
+      - 'verification/multi-pool-ledger-loom/**'
+      - 'src/multi_pool_reservation_ledger_v1.rs'
+      - '.github/workflows/multi-pool-loom-history.yml'
+permissions:
+  contents: read
+jobs:
+  bounded:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact locked actual history checks
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/multi-pool-ledger-loom/tests/history.rs)" = "a038f64db055987b8976af8ab58a2f5b2b2c4827"
+          test "$(git hash-object src/multi_pool_reservation_ledger_v1.rs)" = "a49463e0de0453c58026a7f1129699e468a12c76"
+          test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.toml)" = "d4abc77e2276066966211b7055273ead964778c4"
+          test "$(git hash-object verification/multi-pool-ledger-loom/Cargo.lock)" = "83ae342f0f2c344937aee843cf8b8e3098fff360"
+          test "$(git hash-object .github/workflows/multi-pool-ledger-loom.yml)" = "d18840354019f0a751f58605e1ab362c328d3b4b"
+          unset LOOM_MAX_PREEMPTIONS LOOM_MAX_BRANCHES LOOM_MAX_PERMUTATIONS LOOM_MAX_DURATION LOOM_CHECKPOINT_FILE
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --test history -- --nocapture | tee "$RUNNER_TEMP/history"
+          grep -F '3 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/history"
+          test "$(git hash-object verification/multi-pool-ledger-loom/tests/reclaim_history.rs)" = 53f3576e70a54fb7d0f738a894fa87b510ab48f0
+          cargo test --locked --manifest-path verification/multi-pool-ledger-loom/Cargo.toml --test reclaim_history -- --nocapture | tee "$RUNNER_TEMP/reclaim"
+          grep -F '3 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/reclaim"
+          echo ACTUAL_BOUNDED_LOOM_RECLAIM_PASS
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo ACTUAL_BOUNDED_LOOM_HISTORY_PASS
