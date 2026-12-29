@@ -1,0 +1,40 @@
+name: forge native two-owner physical retirement
+on:
+  pull_request:
+    paths: ['verification/multi-pool-actual-refinement-v2/two_owner_physical.cpp', '.github/workflows/forge-two-owner-physical.yml', 'shared/oreslang/runtime/NativeSelectContinuationFence.hpp', 'runtime/MultiPoolScopedAllocationV1.hpp', 'runtime/MultiPoolReservationLedgerV1.hpp']
+  push:
+    branches: [main]
+    paths: ['verification/multi-pool-actual-refinement-v2/two_owner_physical.cpp', '.github/workflows/forge-two-owner-physical.yml', 'shared/oreslang/runtime/NativeSelectContinuationFence.hpp', 'runtime/MultiPoolScopedAllocationV1.hpp', 'runtime/MultiPoolReservationLedgerV1.hpp']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify actual local native components and two-owner barriers
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          inc="$RUNNER_TEMP/headers"
+          mkdir -p "$inc"
+          test "$(git hash-object 'shared/oreslang/runtime/NativeSelectContinuationFence.hpp')" = "$(git rev-parse 'HEAD:shared/oreslang/runtime/NativeSelectContinuationFence.hpp')"
+          cp 'shared/oreslang/runtime/NativeSelectContinuationFence.hpp' "$inc/NativeSelectContinuationFence.hpp"
+          test "$(git hash-object 'runtime/MultiPoolScopedAllocationV1.hpp')" = "$(git rev-parse 'HEAD:runtime/MultiPoolScopedAllocationV1.hpp')"
+          cp 'runtime/MultiPoolScopedAllocationV1.hpp' "$inc/MultiPoolScopedAllocationV1.hpp"
+          test "$(git hash-object 'runtime/MultiPoolReservationLedgerV1.hpp')" = "$(git rev-parse 'HEAD:runtime/MultiPoolReservationLedgerV1.hpp')"
+          cp 'runtime/MultiPoolReservationLedgerV1.hpp' "$inc/MultiPoolReservationLedgerV1.hpp"
+          test "$(git hash-object 'verification/multi-pool-actual-refinement-v2/two_owner_physical.cpp')" = "$(git rev-parse 'HEAD:verification/multi-pool-actual-refinement-v2/two_owner_physical.cpp')"
+          for profile in gcc sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 -pthread -Wall -Wextra -Wpedantic -Werror "${flags[@]}" -I"$inc" 'verification/multi-pool-actual-refinement-v2/two_owner_physical.cpp' -o "$RUNNER_TEMP/two"
+            timeout 120 "$RUNNER_TEMP/two" | tee "$RUNNER_TEMP/$profile.out"
+            grep -Fx 'NATIVE_TWO_OWNER_PHYSICAL_PASS cases=256 frees=512' "$RUNNER_TEMP/$profile.out"
+          done
+          test -z "$(git status --porcelain --untracked-files=all)"

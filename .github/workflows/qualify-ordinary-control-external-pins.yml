@@ -1,0 +1,125 @@
+name: Exact public ordinary CONTROL and external pins
+on:
+  pull_request:
+    paths: ['.github/workflows/qualify-ordinary-control-external-pins.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.js.git 7e02e18f471575d0d7fb5866747c87bb7611faf4
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '7e02e18f471575d0d7fb5866747c87bb7611faf4'
+          test "$(git hash-object '.github/workflows/ordinary-control-burst.yml')" = 'ca88306391e75d50c51419ae710fdaff57e40bf4'
+          test "$(git hash-object 'src/worker-control-loop.mjs')" = '79bd50a604936e2dff000211653dd068148543d4'
+          test "$(git hash-object 'tests/ordinary-control-burst.test.mjs')" = '315f48f1417c0abf27816ad411a569ee3de7185f'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "7e02e18f471575d0d7fb5866747c87bb7611faf4"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          node --test tests/worker-control-loop.test.mjs 'tests/ordinary-control-burst.test.mjs' tests/scheduled-unwind-shared-loop.test.mjs tests/scheduled-unwind-ready-backpressure.test.mjs | tee "$RUNNER_TEMP/receipt"
+          grep -F 'ORDINARY_CONTROL_BURST_PASS cases=288 dispatches=' "$RUNNER_TEMP/receipt"
+          grep -F '# fail 0' "$RUNNER_TEMP/receipt"
+          grep -F '# skipped 0' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.llvm.git a6084e877ff4022ca6fb95e9e13891df02f6c76a
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'a6084e877ff4022ca6fb95e9e13891df02f6c76a'
+          test "$(git hash-object '.github/workflows/llvm-external-pipe-receipts.yml')" = 'c6accc59ec52ce95d8b675de45d7c1fe91a31662'
+          test "$(git hash-object 'src/main/cpp/oreslang/runtime/NativeSelectContinuationFence.hpp')" = 'b32c6f198d00cdcb1e40df40cb3829fcc2dc814c'
+          test "$(git hash-object 'verification/multi-pool-actual-refinement-v2/external_pipe_receipts.cpp')" = '8a784e59c27c57b8f2d1f74480f200b10d69f147'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "a6084e877ff4022ca6fb95e9e13891df02f6c76a"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          inc="$RUNNER_TEMP/headers"
+          mkdir -p "$inc"
+          cp 'src/main/cpp/oreslang/runtime/NativeSelectContinuationFence.hpp' "$inc/NativeSelectContinuationFence.hpp"
+          cp 'src/main/cpp/oreslang/runtime/MultiPoolScopedAllocationV1.hpp' "$inc/MultiPoolScopedAllocationV1.hpp"
+          cp 'src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp' "$inc/MultiPoolReservationLedgerV1.hpp"
+          for profile in gcc sanitize; do
+            if test "$profile" = gcc; then cxx=g++; flags=(-O2); else cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all); fi
+            "$cxx" -std=c++20 -pthread -Wall -Wextra -Wpedantic -Werror "${flags[@]}" -I"$inc" 'verification/multi-pool-actual-refinement-v2/external_pipe_receipts.cpp' -o "$RUNNER_TEMP/pipe"
+            timeout 120 "$RUNNER_TEMP/pipe" | tee "$RUNNER_TEMP/$profile"
+            grep -Fx 'NATIVE_EXTERNAL_PIPE_PASS cases=128 receipts=256 frees=256' "$RUNNER_TEMP/$profile"
+          done
+          git diff --exit-code HEAD --
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.forge.git f4557d0c43da1e2e954c57d2dd5ce9a84fc19b57
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 'f4557d0c43da1e2e954c57d2dd5ce9a84fc19b57'
+          test "$(git hash-object '.github/workflows/forge-external-pipe-receipts.yml')" = '9d07bdd418d6ee43699cfb5ec3da817a0f9a7867'
+          test "$(git hash-object 'shared/oreslang/runtime/NativeSelectContinuationFence.hpp')" = 'b32c6f198d00cdcb1e40df40cb3829fcc2dc814c'
+          test "$(git hash-object 'verification/multi-pool-actual-refinement-v2/external_pipe_receipts.cpp')" = '8a784e59c27c57b8f2d1f74480f200b10d69f147'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "f4557d0c43da1e2e954c57d2dd5ce9a84fc19b57"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          inc="$RUNNER_TEMP/headers"
+          mkdir -p "$inc"
+          cp 'shared/oreslang/runtime/NativeSelectContinuationFence.hpp' "$inc/NativeSelectContinuationFence.hpp"
+          cp 'runtime/MultiPoolScopedAllocationV1.hpp' "$inc/MultiPoolScopedAllocationV1.hpp"
+          cp 'runtime/MultiPoolReservationLedgerV1.hpp' "$inc/MultiPoolReservationLedgerV1.hpp"
+          for profile in gcc sanitize; do
+            if test "$profile" = gcc; then cxx=g++; flags=(-O2); else cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all); fi
+            "$cxx" -std=c++20 -pthread -Wall -Wextra -Wpedantic -Werror "${flags[@]}" -I"$inc" 'verification/multi-pool-actual-refinement-v2/external_pipe_receipts.cpp' -o "$RUNNER_TEMP/pipe"
+            timeout 120 "$RUNNER_TEMP/pipe" | tee "$RUNNER_TEMP/$profile"
+            grep -Fx 'NATIVE_EXTERNAL_PIPE_PASS cases=128 receipts=256 frees=256' "$RUNNER_TEMP/$profile"
+          done
+          git diff --exit-code HEAD --
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Exact public source and original qualification
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git -c credential.helper= init "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          git -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-source.cranelift.git 02d12d4f8eee35651ab88db5451755a6e38dbb3e
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = '02d12d4f8eee35651ab88db5451755a6e38dbb3e'
+          test "$(git hash-object '.github/workflows/cranelift-external-pipe-receipts.yml')" = 'daacd2a38efb38e3918e8a0403472b888719b7b3'
+          test "$(git hash-object 'src/select_continuation_fence.rs')" = '327fe87d781b14e72c9393bff74b3f8f738c054c'
+          test "$(git hash-object 'verification/external_pipe_receipts.rs')" = '4215229736d976fea88dd90f16271ada93d1dba8'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "02d12d4f8eee35651ab88db5451755a6e38dbb3e"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes 'verification/external_pipe_receipts.rs' -o "$RUNNER_TEMP/socket"
+            timeout 120 "$RUNNER_TEMP/socket" | tee "$RUNNER_TEMP/receipt"
+            grep -Fx 'CRANELIFT_EXTERNAL_SOCKET_PASS cases=128 receipts=256' "$RUNNER_TEMP/receipt"
+          done
+          rustc --edition=2021 --test -C opt-level=2 'src/select_continuation_fence.rs' -o "$RUNNER_TEMP/fence"
+          timeout 120 "$RUNNER_TEMP/fence"
+          git diff --exit-code HEAD --

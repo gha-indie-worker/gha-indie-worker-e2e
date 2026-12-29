@@ -1,0 +1,139 @@
+name: Exact merged and restacked five backend census
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-pool-exact-five-replay-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  llvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.llvm.git daf15e729c70e029385502ce73544f11320c37b2
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = daf15e729c70e029385502ce73544f11320c37b2
+          test "$(git -C source write-tree)" = f3440bb3bbf68ce983739c93ef4a4b7bff105f9e
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Execute exact candidate material gate
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "daf15e729c70e029385502ce73544f11320c37b2"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for profile in gcc clang sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; clang) cxx=clang++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 "${flags[@]}" -pthread -Wall -Wextra -Wpedantic -Werror -Isrc/main/cpp -Isrc/main/cpp/oreslang/runtime verification/continuation_pool_composition.cpp -o "$RUNNER_TEMP/composition"
+            "$RUNNER_TEMP/composition" | tee "$RUNNER_TEMP/$profile"
+            grep -Fx 'NATIVE_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=31556 refunds=10556 quarantines=9072' "$RUNNER_TEMP/$profile"
+          done
+          diff -u "$RUNNER_TEMP/gcc" "$RUNNER_TEMP/clang"
+          diff -u "$RUNNER_TEMP/gcc" "$RUNNER_TEMP/sanitize"
+          git diff --exit-code HEAD --
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.forge.git 0f27a0bf5af513353fb41e9a81851294cafe7fd4
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 0f27a0bf5af513353fb41e9a81851294cafe7fd4
+          test "$(git -C source write-tree)" = cc4902ede23d64d272c43d4ff0e8e39e6d228e5b
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Execute exact candidate material gate
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "0f27a0bf5af513353fb41e9a81851294cafe7fd4"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for profile in gcc clang sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; clang) cxx=clang++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 "${flags[@]}" -pthread -Wall -Wextra -Wpedantic -Werror -Ishared -Iruntime verification/continuation_pool_composition.cpp -o "$RUNNER_TEMP/composition"
+            "$RUNNER_TEMP/composition" | tee "$RUNNER_TEMP/$profile"
+            grep -Fx 'NATIVE_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=31556 refunds=10556 quarantines=9072' "$RUNNER_TEMP/$profile"
+          done
+          diff -u "$RUNNER_TEMP/gcc" "$RUNNER_TEMP/clang"
+          diff -u "$RUNNER_TEMP/gcc" "$RUNNER_TEMP/sanitize"
+          git diff --exit-code HEAD --
+  net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.net.git 1f1409c00348b42a0026e918a267be4d54716e63
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 1f1409c00348b42a0026e918a267be4d54716e63
+          test "$(git -C source write-tree)" = 21c8a5ecfd7e5d77a2c25ef7dcaee668217b1761
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Execute exact candidate material gate
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "1f1409c00348b42a0026e918a267be4d54716e63"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          dotnet run --project verification/ContinuationPoolComposition/ContinuationPoolComposition.csproj -c Release | tee "$RUNNER_TEMP/receipt"
+          grep -Fx 'MANAGED_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=31556 refunds=10556 quarantines=9072' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.cranelift.git 0afa34042aeeaecc25a8597e0ccfabb4dea05939
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 0afa34042aeeaecc25a8597e0ccfabb4dea05939
+          test "$(git -C source write-tree)" = 694341a27b8093edb3f89d7dedb2cf8b8c7fc396
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Execute exact candidate material gate
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "0afa34042aeeaecc25a8597e0ccfabb4dea05939"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for opt in 0 3; do
+            rustc --edition=2021 -D warnings -C opt-level="$opt" -C overflow-checks=yes verification/continuation_pool_composition.rs -o "$RUNNER_TEMP/composition"
+            "$RUNNER_TEMP/composition" | tee "$RUNNER_TEMP/opt-$opt"
+            grep -Fx 'RUST_HOST_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=31556 refunds=10556 quarantines=9072' "$RUNNER_TEMP/opt-$opt"
+          done
+          diff -u "$RUNNER_TEMP/opt-0" "$RUNNER_TEMP/opt-3"
+          git diff --exit-code HEAD --
+  js:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.js.git a0c1b13da0db3bca30cfc9e7750626e1e60d7196
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = a0c1b13da0db3bca30cfc9e7750626e1e60d7196
+          test "$(git -C source write-tree)" = dc6c95d82bca2387764e8cc5382fc27856940e0f
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Execute exact candidate material gate
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "a0c1b13da0db3bca30cfc9e7750626e1e60d7196"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          node tests/continuation-pool-composition.mjs | tee "$RUNNER_TEMP/receipt"
+          grep -Fx 'JS_POOL_COMPOSITION_PASS histories=9814 operations=108584 capacity_probes=217168 denied=31556 refunds=10556 quarantines=9072 async_release=1' "$RUNNER_TEMP/receipt"
+          git diff --exit-code HEAD --

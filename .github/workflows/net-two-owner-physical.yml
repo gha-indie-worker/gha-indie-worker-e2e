@@ -1,0 +1,43 @@
+name: net two-owner physical retirement
+on:
+  pull_request:
+    paths: ['runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs', 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs', 'runtime/Ores.Net.Runtime/SelectContinuationFence.cs', 'verification/TwoOwnerPhysical/Program.cs', 'verification/TwoOwnerPhysical/TwoOwnerPhysical.csproj', '.github/workflows/net-two-owner-physical.yml']
+  push:
+    branches: [main]
+    paths: ['runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs', 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs', 'runtime/Ores.Net.Runtime/SelectContinuationFence.cs', 'verification/TwoOwnerPhysical/Program.cs', 'verification/TwoOwnerPhysical/TwoOwnerPhysical.csproj', '.github/workflows/net-two-owner-physical.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Execute actual two-owner retirement and native scope boundaries
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          git log -1 --format='QUALIFIED_HEAD_TREE %H %T'
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')" = "$(git rev-parse 'HEAD:runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs')"
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')" = "$(git rev-parse 'HEAD:runtime/Ores.Net.Runtime/MultiPoolScopedAllocationV1.cs')"
+          test "$(git hash-object 'runtime/Ores.Net.Runtime/SelectContinuationFence.cs')" = "$(git rev-parse 'HEAD:runtime/Ores.Net.Runtime/SelectContinuationFence.cs')"
+          test "$(git hash-object 'verification/TwoOwnerPhysical/Program.cs')" = "$(git rev-parse 'HEAD:verification/TwoOwnerPhysical/Program.cs')"
+          test "$(git hash-object 'verification/TwoOwnerPhysical/TwoOwnerPhysical.csproj')" = "$(git rev-parse 'HEAD:verification/TwoOwnerPhysical/TwoOwnerPhysical.csproj')"
+          d=verification/TwoOwnerPhysical
+          for profile in Debug Release NativeAOT; do
+            if test "$profile" = NativeAOT; then
+              dotnet publish "$d/TwoOwnerPhysical.csproj" -c Release -r linux-x64 --self-contained true -p:PublishAot=true -o "$RUNNER_TEMP/native"
+              file "$RUNNER_TEMP/native/TwoOwnerPhysical" | grep -F 'ELF 64-bit'
+              cmd=("$RUNNER_TEMP/native/TwoOwnerPhysical")
+            else
+              dotnet build "$d/TwoOwnerPhysical.csproj" -c "$profile" --nologo
+              cmd=(dotnet "$d/bin/$profile/net8.0/TwoOwnerPhysical.dll")
+            fi
+            timeout 120 "${cmd[@]}" | tee "$RUNNER_TEMP/$profile.out"
+            grep -Fx 'NET_TWO_OWNER_PHYSICAL_PASS cases=384 exceptions=128 cancellations=128' "$RUNNER_TEMP/$profile.out"
+          done
+          git diff --exit-code HEAD --

@@ -1,0 +1,66 @@
+name: .NET continuation pin exact-source alternate qualification
+on:
+  pull_request:
+    paths: ['.github/workflows/net-continuation-pin.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch immutable public source tree without cross-org credentials
+        env:
+          SOURCE_HEAD: '53446e90fc5c9b7ca788c28751b2766654a83b2a'
+          SOURCE_TREE: '266d2f5c905c5ebb7c008ace9e6b31e27e67d347'
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.net.git "$SOURCE_HEAD"
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git -C source write-tree)" = "$SOURCE_TREE"
+          test "$(git -C source hash-object formal/ContinuationPinProtocol.smt2)" = '567d88f5d98b281f0cf823bd70ea28a573fdc62d'
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Verify exact model, full SMT transcript and eight mutation controls
+        working-directory: source
+        env:
+          SOURCE_HEAD: '53446e90fc5c9b7ca788c28751b2766654a83b2a'
+          SOURCE_TREE: '266d2f5c905c5ebb7c008ace9e6b31e27e67d347'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          z3 -version
+          timeout 60s z3 -smt2 formal/ContinuationPinProtocol.smt2 > "$RUNNER_TEMP/pin.log" 2> "$RUNNER_TEMP/pin.err"
+          test ! -s "$RUNNER_TEMP/pin.err"
+          printf '%s\n' unsat unsat unsat unsat unsat unsat unsat unsat unsat unsat sat sat sat sat sat unsat unsat unsat unsat unsat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat sat unsat unsat unsat unsat sat sat unsat | diff - "$RUNNER_TEMP/pin.log"
+          model=formal/ContinuationPinProtocol.smt2
+          check_mutant() {
+            local name="$1" expr="$2" query="$3"
+            sed "$expr" "$model" > "$RUNNER_TEMP/$name.smt2"
+            if cmp -s "$model" "$RUNNER_TEMP/$name.smt2"; then echo "unchanged mutant: $name" >&2; return 1; fi
+            timeout 60s z3 -smt2 "$RUNNER_TEMP/$name.smt2" > "$RUNNER_TEMP/$name.log"
+            test "$(sed -n "${query}p" "$RUNNER_TEMP/$name.log")" = sat
+            echo "PIN_MUTANT_DETECTED $name"
+          }
+          check_mutant early_receipt '/^(define-fun nr /s/(fire 9)/(or (fire 9) (fire 7))/' 6
+          check_mutant unacquired_release '/^(define-fun nd /s/(and pin (or (fire 7) (fire 12)))/(or (fire 7) (fire 12))/' 17
+          check_mutant retained_wake '/^(define-fun nw /s/ (fire 11)//' 2
+          check_mutant pinned_scrub 's/(= op 8) (= phase 11) (not pin)/(= op 8) (or (= phase 11) (= phase 6))/' 5
+          check_mutant duplicate_claim 's/(= phase 5) receipt pin/(or (= phase 5) (= phase 6)) receipt pin/' 8
+          check_mutant admitted_stutter 's/(ite (fire 3) 4/(ite (fire 3) 3/' 38
+          check_mutant retirement_deadlock 's/(= op 9) (= phase 12) receipt (not frame)/(= op 9) (= phase 12) (not receipt) (not frame)/' 39
+          check_mutant premature_release_state '/(=> (or (= s 8) (= s 9)) (= d 0))/d' 43
+          echo 'CONTINUATION_PIN_PASS obligations=20 controls=23 mutations=8'
+          test "$(git rev-parse HEAD)" = "$SOURCE_HEAD"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
