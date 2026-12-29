@@ -3,11 +3,6 @@ name: ci
 on:
   push:
     branches: [main, "feat/**"]
-name: verifier-core
-
-on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -17,18 +12,20 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Set up GraalVM
-        uses: graalvm/setup-graalvm@v1
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
         with:
-          version: '25.3'
           java-version: '25'
-          distribution: 'graalvm'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          distribution: graalvm
           cache: maven
       - name: GraalVM diagnostics
         run: |
@@ -44,14 +41,12 @@ jobs:
   native-aot:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Set up GraalVM
-        uses: graalvm/setup-graalvm@v1
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
         with:
-          version: '25.3'
           java-version: '25'
-          distribution: 'graalvm'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          distribution: graalvm
           cache: maven
       - name: GraalVM diagnostics
         run: |
@@ -69,14 +64,12 @@ jobs:
   native-hybrid:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Set up GraalVM
-        uses: graalvm/setup-graalvm@v1
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
         with:
-          version: '25.3'
           java-version: '25'
-          distribution: 'graalvm'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          distribution: graalvm
           cache: maven
       - name: GraalVM diagnostics
         run: |
@@ -94,14 +87,12 @@ jobs:
   polyglot-isolate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Set up GraalVM
-        uses: graalvm/setup-graalvm@v1
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
         with:
-          version: '25.3'
           java-version: '25'
-          distribution: 'graalvm'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          distribution: graalvm
           cache: maven
       - name: GraalVM diagnostics
         run: |
@@ -118,14 +109,6 @@ jobs:
           echo "path=$PWD/$lib" >> "$GITHUB_OUTPUT"
       - name: Run strict program in Oreslang polyglot isolate
         run: mvn -B -ntp -Dpolyglot.engine.IsolateLibrary="${{ steps.isolate.outputs.path }}" -DskipTests exec:java -Dexec.args="--strict-isolate --mode=jit --platform=linux examples/together.ores"
-  group: verifier-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  RUSTFLAGS: -Dwarnings
-
-jobs:
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -158,9 +141,7 @@ jobs:
         run: cargo clippy --all-targets --all-features --locked -- -D warnings
       - run: cargo test --all-targets --all-features --locked
       - name: Install pinned cargo-audit
-        uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0
-        with:
-          tool: cargo-audit@0.22.2
+        run: cargo install cargo-audit --locked --version 0.22.2
       - name: RustSec audit
         run: cargo audit
 
