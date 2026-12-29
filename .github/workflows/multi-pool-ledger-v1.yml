@@ -1,23 +1,16 @@
-name: Multi-pool physical reservation candidate
-on:
-  pull_request:
-    paths: ['src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp', 'verification/multi_pool_reservation_ledger_v1.cpp', '.github/workflows/multi-pool-ledger-v1.yml']
 name: Actual managed multi-pool ledger parity
 on:
   pull_request:
-    paths: ['runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs','verification/MultiPoolReservationLedger/**','formal/MultiPoolFlatIndex.smt2','.github/workflows/multi-pool-ledger-v1.yml']
+    paths: ['src/main/cpp/oreslang/runtime/MultiPoolReservationLedgerV1.hpp', 'verification/multi_pool_reservation_ledger_v1.cpp', 'runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs', 'verification/MultiPoolReservationLedger/**', 'formal/MultiPoolFlatIndex.smt2', '.github/workflows/multi-pool-ledger-v1.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  candidate:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+  parity:
     strategy:
       matrix:
         opt: [0, 2]
         compiler: [g++, clang++]
-  parity:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
