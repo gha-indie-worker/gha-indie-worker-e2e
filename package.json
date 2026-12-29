@@ -3,5 +3,6 @@
   "private": true,
   "scripts": {
     "test": "bash -lc 'export JAVA_HOME=\"${JAVA_HOME_21_X64:-$JAVA_HOME}\"; export PATH=\"$JAVA_HOME/bin:$PATH\"; java -version; cd oreslang-mirror && mvn -B -ntp -Dores.runtime.carriers=native -Dtest=OwnershipAndClosureTest,PointerlessFncOwnershipTest test'"
+    "test": "node tests/contracts.e2e.mjs && node tests/transports.e2e.mjs && node --test tests/ores-compose-machine.e2e.mjs && node --test tests/atto-source-contract-synthetic.mjs"
   }
 }

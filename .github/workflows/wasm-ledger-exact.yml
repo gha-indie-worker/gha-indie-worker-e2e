@@ -1,0 +1,51 @@
+name: Actual Wasm host ledger parity
+on:
+  pull_request:
+    paths: ['inputs/wasm/**', '.github/workflows/wasm-ledger-exact.yml']
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact blobs and actual common oracle
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object runtime/Ores.Net.Runtime/MultiPoolReservationLedgerV1.cs)" = 2bf695acd00b0e76e3b8f50d23d71efbc15fb246
+          test "$(git hash-object verification/MultiPoolReservationLedger/LedgerTwoSlots.cs)" = 8abbdd2de487f10d42533d8f28db6cac096ad45b
+          test "$(git hash-object verification/MultiPoolReservationLedger/LedgerValueReceipts.cs)" = 1eeeb25d1c387b2851814d5a704868003e25b592
+          test "$(git hash-object verification/MultiPoolReservationLedger/MultiPoolReservationLedger.csproj)" = 182ac99442c012ad0aa8fd58542a76a93a65ee7e
+          test "$(git hash-object verification/MultiPoolReservationLedger/Program.cs)" = 42f31a6b0b2664b09bcd1edc52b436d3fbd5b023
+          test "$(git hash-object verification/MultiPoolReservationLedger/trace.mjs)" = 66c31c23ddd8f05f7756c63d5e55c821f0ad235d
+          test "$(git hash-object formal/MultiPoolFlatIndex.smt2)" = 9f941dedd8cd632cac5652694d059225553799df
+          test "$(git hash-object .github/workflows/multi-pool-ledger-v1.yml)" = 4a75865e5d1711c6783fd1b86a623b50b48d910c
+          test "$(git hash-object src/multi-pool-reservation-ledger-v1.mjs)" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object tests/multi-pool-reservation-ledger-v1.mjs)" = 4e24cae3afc08edaf088b4791053fdea4141a0a5
+          test "$(git hash-object tests/multi-pool-retirement-boundary.mjs)" = 549e17430c3172f537b77ea5d5cf90f6650bd3f4
+          test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = 66c31c23ddd8f05f7756c63d5e55c821f0ad235d
+          test "$(git hash-object .github/workflows/js-multi-pool-ledger-v1.yml)" = 355bd46756545ce62f678abded87a11353ed6dbf
+          test "$(git hash-object rtl/atto_multi_pool_ledger.sv)" = 1eee0bed708b6b3bee73c485eb9aa7ee2ce7b9a6
+          test "$(git hash-object formal/MultiPoolLedgerWord.smt2)" = d292571f2482dcb2be831e5d8f46a3f9e27fceed
+          test "$(git hash-object tests/formal/multi-pool-ledger-tb.sv)" = 3993c4f0f4b87abbcd201914d5d7e27ed9542570
+          test "$(git hash-object tests/formal/multi-pool-ledger-vectors.mjs)" = 458be16fd11914145c866eeeb1a3e31db70ccb1b
+          test "$(git hash-object .github/workflows/multi-pool-ledger.yml)" = b93a131e5e6653b2ef546b8c2ac1c58bc04478d0
+          test "$(git hash-object inputs/wasm/src/multi-pool-reservation-ledger-v1.mjs)" = fc9709b260575562d2cc9aa76faaa6a2ce977043
+          test "$(git hash-object inputs/wasm/tests/multi-pool-reservation-ledger-v1.mjs)" = 4e24cae3afc08edaf088b4791053fdea4141a0a5
+          test "$(git hash-object inputs/wasm/tests/multi-pool-retirement-boundary.mjs)" = 549e17430c3172f537b77ea5d5cf90f6650bd3f4
+          test "$(git hash-object inputs/wasm/verification/multi-pool-trace-oracle.mjs)" = 66c31c23ddd8f05f7756c63d5e55c821f0ad235d
+          cd inputs/wasm
+          node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/wasm"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/wasm"
+          node tests/multi-pool-retirement-boundary.mjs src/multi-pool-reservation-ledger-v1.mjs
+          echo WASM_HOST_TRACE_PASS histories=164100 transitions=664600

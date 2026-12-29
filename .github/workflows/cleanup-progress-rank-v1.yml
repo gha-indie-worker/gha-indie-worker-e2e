@@ -1,0 +1,53 @@
+name: Abstract cleanup progress ranking
+on:
+  pull_request:
+    paths:
+      - 'verification/formal/cleanup-progress-rank-v1.smt2'
+      - '.github/workflows/cleanup-progress-rank-v1.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'verification/formal/cleanup-progress-rank-v1.smt2'
+      - '.github/workflows/cleanup-progress-rank-v1.yml'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Exact model and ranking mutation controls
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          test "$(git hash-object verification/formal/cleanup-progress-rank-v1.smt2)" = "605805a7a4fd8aeaf12745df7eb4b7a6a19c8ca2"
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          z3 --version
+          model=$(cat verification/formal/cleanup-progress-rank-v1.smt2)
+          actual=$(z3 -T:30 verification/formal/cleanup-progress-rank-v1.smt2)
+          expected=$({ for i in $(seq 1 10); do echo unsat; done; for i in $(seq 1 4); do echo sat; done; })
+          test "$actual" = "$expected"
+          echo 'RANK_BASELINE 10 UNSAT 4 SAT'
+          mutation() {
+            local old="$1" new="$2" q="$3" changed actual
+            test "$(printf '%s\n' "$model" | grep -Fo -- "$old" | wc -l)" -eq 1
+            changed=${model/"$old"/"$new"}
+            actual=$(printf '%s\n' "$changed" | z3 -in -T:30)
+            local -a results
+            mapfile -t results <<< "$actual"
+            test "${#results[@]}" -eq 14
+            test "${results[q-1]}" = sat
+            echo "RANK_MUTANT_DETECTED $old"
+          }
+          mutation '(ite settle (- r 1) r)' 'r' 2
+          mutation '(ite admit (+ i 1) i)' 'i' 2
+          mutation '(or p publish)' 'p' 4
+          mutation '(and (= op 2) (not p) (not a) (= r 0))' '(and (= op 2) (not p) (not a))' 2
