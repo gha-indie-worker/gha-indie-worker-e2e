@@ -1,0 +1,33 @@
+name: Exact Forge phase race restack
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-forge-phase-race-restack-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  forge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify immutable public source
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-source.forge.git 5083cd1592b9f0f54078879cf6a1094af63a5a09
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = 5083cd1592b9f0f54078879cf6a1094af63a5a09
+          test "$(git -C source write-tree)" = 41998afba7381a87283b6c5ab6f54a03d3dfa7a3
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Replay material candidate commands
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "5083cd1592b9f0f54078879cf6a1094af63a5a09"
+          git log -1 --format='SOURCE_HEAD_TREE %H %T'
+          for profile in gcc clang sanitize; do
+            case "$profile" in gcc) cxx=g++; flags=(-O2);; clang) cxx=clang++; flags=(-O2);; sanitize) cxx=clang++; flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all);; esac
+            "$cxx" -std=c++20 "${flags[@]}" -pthread -Wall -Wextra -Wpedantic -Werror -Ishared -Iruntime verification/continuation_pool_phase_race.cpp -o "$RUNNER_TEMP/race"
+            timeout 120 "$RUNNER_TEMP/race" | tee "$RUNNER_TEMP/$profile"
+            grep -Fx 'NATIVE_POOL_PHASE_RACE_PASS histories=256 successful=128 quarantined=128 actors=512' "$RUNNER_TEMP/$profile"
+          done
+          git diff --exit-code HEAD --
