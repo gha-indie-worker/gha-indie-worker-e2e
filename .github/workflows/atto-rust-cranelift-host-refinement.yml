@@ -1,0 +1,222 @@
+name: Mirrored Atto Rust and Cranelift host refinement
+on:
+  pull_request:
+    paths:
+      - 'mirrors/atto-source.rs/src/buffered_stdio.rs'
+      - 'mirrors/atto-source.cranelift/src/cleanup_capture_map.rs'
+      - 'mirrors/atto-source.cranelift/formal/cleanup-mask-equivalence-v1.smt2'
+      - '.github/workflows/atto-rust-cranelift-host-refinement.yml'
+permissions:
+  contents: read
+jobs:
+  rust_stdio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [debug, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact mirrored Rust stdio source and three production mutations
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          OPT: ${{ matrix.opt }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object mirrors/atto-source.rs/src/buffered_stdio.rs)" = "419ddc706de6a9b3dddebc2c7d674cfb416d4e11"
+          rustc --version
+          flags=()
+          if [ "$OPT" = optimized ]; then flags=(-O); fi
+          rustc --edition=2021 --test -D warnings -C overflow-checks=yes "${flags[@]}" mirrors/atto-source.rs/src/buffered_stdio.rs -o "$RUNNER_TEMP/rs-tests"
+          timeout 180s "$RUNNER_TEMP/rs-tests" --nocapture | tee "$RUNNER_TEMP/rs.log"
+          test "$(grep -Fc 'test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' "$RUNNER_TEMP/rs.log")" = 1
+          mutation() {
+            local name="$1" old="$2" new="$3" test_name="$4" dir rc
+            dir=$(mktemp -d "$RUNNER_TEMP/stdio-mutant.XXXXXX")
+            node --input-type=commonjs - mirrors/atto-source.rs/src/buffered_stdio.rs "$dir/mutant.rs" "$old" "$new" <<'JS'
+          const fs = require('node:fs');
+          const [src,dst,old,replacement] = process.argv.slice(2);
+          const text = fs.readFileSync(src,'utf8');
+          if (old === replacement || text.split(old).length !== 2) throw Error('nonunique mutation');
+          fs.writeFileSync(dst,text.replace(old,()=>replacement));
+          JS
+            rustc --edition=2021 --test -D warnings -C overflow-checks=yes "${flags[@]}" "$dir/mutant.rs" -o "$dir/mutant"
+            set +e
+            timeout 60s "$dir/mutant" --exact "$test_name" --nocapture > "$dir/test.log" 2>&1
+            rc=$?
+            set -e
+            test "$rc" = 101
+            grep -F "test $test_name ... FAILED" "$dir/test.log"
+            grep -F 'assertion `left == right` failed' "$dir/test.log"
+            grep -F 'test result: FAILED. 0 passed; 1 failed; 0 ignored;' "$dir/test.log"
+            echo "ACTUAL_MUTANT_DETECTED $name"
+          }
+          mutation generation_bypass 'if ticket.owner != owner { return Err(Error::Stale); }' 'if ticket.owner.execution != owner.execution { return Err(Error::Stale); }' 'tests::fifo_capacity_cancel_and_exact_generation'
+          mutation receipt_budget_bypass 'self.pending.len() + self.ready.len() >= self.max_waiters' 'self.pending.len() >= self.max_waiters' 'tests::ready_receipts_and_waiting_share_budget'
+          mutation id_wrap 'self.next = self.next.checked_add(1).ok_or(Error::Exhausted)?;' 'self.next = self.next.wrapping_add(1);' 'immediate_boundary_refinement::pressure_defers_id_exhaustion_until_owned_admission'
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          echo "RUST_ACTUAL_REFINEMENT_PASS MODE=$OPT"
+  cranelift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [debug, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile exact mirrored Cranelift capture map
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          OPT: ${{ matrix.opt }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object mirrors/atto-source.cranelift/src/cleanup_capture_map.rs)" = a9904ad7b4d92397027c5f80241f42731ba394f4
+          test "$(git hash-object mirrors/atto-source.cranelift/formal/cleanup-mask-equivalence-v1.smt2)" = fd9f7aa05dbf631cd6930c434f9670b5552e3126
+          rustc --version
+          flags=()
+          if [ "$OPT" = optimized ]; then flags=(-O); fi
+          rustc --edition=2024 -D warnings -C overflow-checks=yes --test "${flags[@]}" mirrors/atto-source.cranelift/src/cleanup_capture_map.rs -o "$RUNNER_TEMP/cl-tests"
+          timeout 180s "$RUNNER_TEMP/cl-tests" --nocapture | tee "$RUNNER_TEMP/cl.log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/cl.log"
+          grep -Fx 'CRANELIFT_CAPTURE_MAP_PARITY cases=1253541' "$RUNNER_TEMP/cl.log"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 mirrors/atto-source.cranelift/formal/cleanup-mask-equivalence-v1.smt2 > "$RUNNER_TEMP/cl-proof.log"
+          printf '%s\n' unsat unsat sat sat | diff - "$RUNNER_TEMP/cl-proof.log"
+  java_release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Fetch exact public Java PR head without credentials
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init java-source
+          git -C java-source -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git d9bcc532139844cee8eb8733c5257f383e348e43
+          git -C java-source checkout --detach FETCH_HEAD
+          test "$(git -C java-source rev-parse HEAD)" = d9bcc532139844cee8eb8733c5257f383e348e43
+          test -z "$(git -C java-source status --porcelain --untracked-files=all)"
+          test "$(git -C java-source hash-object pom.xml)" = 0f5ebf6af1012486c900432a9e7090a9abf2593c
+          grep -F '<maven.compiler.release>22</maven.compiler.release>' java-source/pom.xml
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Build with the checked-in release property and no override
+        working-directory: java-source
+        run: |
+          set -euo pipefail
+          java -version
+          mvn -version
+          timeout 900s mvn -B -ntp clean test
+          ruby -rrexml/document -e '
+            files = Dir.glob("**/target/surefire-reports/TEST-*.xml")
+            abort "no Surefire reports" if files.empty?
+            total = 0
+            files.each do |file|
+              root = REXML::Document.new(File.read(file)).root
+              tests = root.attributes["tests"].to_i
+              failures = root.attributes["failures"].to_i
+              errors = root.attributes["errors"].to_i
+              skipped = root.attributes["skipped"].to_i
+              abort "invalid Surefire report: #{file}" unless tests > 0 && failures == 0 && errors == 0
+              total += tests
+            end
+            puts "JAVA_3245_EXACT_HEAD_PASS tests=#{total} skipped_reports_included=true"
+          '
+          test "$(git rev-parse HEAD)" = d9bcc532139844cee8eb8733c5257f383e348e43
+          test "$(git hash-object pom.xml)" = 0f5ebf6af1012486c900432a9e7090a9abf2593c
+
+  java_base_diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Fetch exact Java PR base commit for matched diagnostic
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init java-base
+          git -C java-base -c credential.helper= fetch --no-tags --depth=1 https://github.com/atto-lang/atto-source.java.git 0bc57e8340a520c2df38e698ea0182a19f6d1a19
+          git -C java-base checkout --detach FETCH_HEAD
+          test "$(git -C java-base rev-parse HEAD)" = 0bc57e8340a520c2df38e698ea0182a19f6d1a19
+          test "$(git -C java-base hash-object pom.xml)" = f870bfe746a0d6f3f567d21839952ec301dec906
+          grep -F '<maven.compiler.release>21</maven.compiler.release>' java-base/pom.xml
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Matched baseline with diagnostic release 22 override
+        working-directory: java-base
+        run: |
+          set -euo pipefail
+          java -version
+          timeout 900s mvn -B -ntp clean test -Dmaven.compiler.release=22
+          ruby -rrexml/document -e '
+            files = Dir.glob("**/target/surefire-reports/TEST-*.xml")
+            abort "no Surefire reports" if files.empty?
+            total = 0
+            failures = 0
+            errors = 0
+            files.each do |file|
+              root = REXML::Document.new(File.read(file)).root
+              total += root.attributes["tests"].to_i
+              failures += root.attributes["failures"].to_i
+              errors += root.attributes["errors"].to_i
+            end
+            puts "JAVA_BASELINE tests=#{total} failures=#{failures} errors=#{errors}"
+          '
+          test "$(git rev-parse HEAD)" = 0bc57e8340a520c2df38e698ea0182a19f6d1a19
+
+  stop_cas_history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [g++, clang++]
+        mode: [optimized, sanitized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact shared STOP CAS concurrent history checker
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          CC: ${{ matrix.cc }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object mirrors/atto-source.js/verification/stop-receipt-reclaim-cas.cpp)" = 137f2ade24184772a854c36d353932c502726c32
+          test "$(git hash-object mirrors/atto-source.js/verification/stop-receipt-cas-linearizability.cpp)" = ccf1318a93e060282041534c82bdede43d64bd2b
+          test "$(git hash-object mirrors/atto-source.js/formal/StopReceiptCASLinearizability.md)" = eafd23429ebe020c020853bc4e70280bfd3ccfe7
+          flags=(-std=c++17 -pthread -O2 -Wall -Wextra -Werror)
+          if [ "$MODE" = sanitized ]; then flags=(-std=c++17 -pthread -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all); fi
+          "$CC" "${flags[@]}" mirrors/atto-source.js/verification/stop-receipt-cas-linearizability.cpp -o "$RUNNER_TEMP/stop-history"
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout 120s "$RUNNER_TEMP/stop-history" | tee "$RUNNER_TEMP/history.log"
+          grep -Fx 'STOP_CAS_HISTORY_CONTROLS rejected=5 accepted=1' "$RUNNER_TEMP/history.log"
+          grep -E '^STOP_CAS_HISTORY_PASS rounds=192 operations=2304 ' "$RUNNER_TEMP/history.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
