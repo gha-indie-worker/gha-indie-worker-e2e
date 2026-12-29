@@ -1,0 +1,49 @@
+name: Cranelift current actual ordinal refinement
+on:
+  pull_request:
+    paths:
+      - 'cranelift-ordinal-20261205/**'
+      - '.github/workflows/cranelift-ordinal-20261205.yml'
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, optimized]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Exact source and oracle
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git hash-object cranelift-ordinal-20261205/src/cleanup_capture_map.rs)" = b15b6bb032dab7ef56fdb57d563598015ce57933
+          test "$(git hash-object cranelift-ordinal-20261205/verification/cleanup-ordinal/main.rs)" = 7bea7126e94b7a272cbe7c2a6734e0251d9f2c56
+          test "$(git hash-object cranelift-ordinal-20261205/verification/cleanup-ordinal/capture_map.rs)" = 5f7b4ff6461a748f5909af0611f80a70cceb1cb0
+          test "$(git hash-object cranelift-ordinal-20261205/formal/cleanup-mask-equivalence-v1.smt2)" = fd9f7aa05dbf631cd6930c434f9670b5552e3126
+          cd cranelift-ordinal-20261205
+          flags=()
+          if [ "$PROFILE" = optimized ]; then flags=(-O); fi
+          rustc --edition=2024 --test -D warnings -C overflow-checks=yes "${flags[@]}" src/cleanup_capture_map.rs -o "$RUNNER_TEMP/actual"
+          "$RUNNER_TEMP/actual" --nocapture | tee "$RUNNER_TEMP/actual.log"
+          grep -Fx 'CRANELIFT_CAPTURE_MAP_PARITY cases=1253543' "$RUNNER_TEMP/actual.log"
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' "$RUNNER_TEMP/actual.log"
+          rustc --edition=2024 -D warnings -C overflow-checks=yes "${flags[@]}" verification/cleanup-ordinal/main.rs -o "$RUNNER_TEMP/oracle"
+          "$RUNNER_TEMP/oracle" | tee "$RUNNER_TEMP/oracle.log"
+          grep -Fx 'CLEANUP_CAPTURE_MAP_PARITY comparisons=1253545 invalid_count_controls=4' "$RUNNER_TEMP/oracle.log"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends z3
+          timeout 60s z3 -smt2 formal/cleanup-mask-equivalence-v1.smt2 > "$RUNNER_TEMP/proof.log"
+          printf '%s\n' unsat unsat sat sat | diff - "$RUNNER_TEMP/proof.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo CURRENT_ORDINAL_REFINEMENT_PASS

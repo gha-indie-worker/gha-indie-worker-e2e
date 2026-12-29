@@ -1,0 +1,31 @@
+name: Exact continuation inventory prefix induction
+on:
+  pull_request:
+    paths: ['.github/workflows/atto-inventory-prefix-dec05.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact public proof
+        run: |
+          set -euo pipefail
+          git init source
+          git -C source -c credential.helper= -c http.extraHeader= fetch --depth=1 --no-tags https://github.com/atto-lang/atto-platform-conformance.git ade9a62cabb48f12ed985873b2dd22b8131a0d81
+          git -C source checkout --detach FETCH_HEAD
+          test "$(git -C source rev-parse HEAD)" = ade9a62cabb48f12ed985873b2dd22b8131a0d81
+          test "$(git -C source write-tree)" = 351dff666bd7616375c9b25dfb79476355ebbe89
+          git -C source log -1 --format='SOURCE_HEAD_TREE %H %T'
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Verify proof and exact transcript
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git hash-object formal/ContinuationInventoryPrefixConservation.smt2)" = 9192065b2162f660efa86cabcbac6384890949e6
+          z3 -smt2 formal/ContinuationInventoryPrefixConservation.smt2 | tee "$RUNNER_TEMP/proof"
+          { for i in {1..12}; do echo unsat; done; for i in {1..5}; do echo sat; done; } > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/proof"
+          git diff --exit-code HEAD --

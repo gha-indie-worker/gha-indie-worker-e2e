@@ -1,0 +1,30 @@
+name: Actual JS host multi-pool ledger parity
+on:
+  pull_request:
+    paths: ['src/multi-pool-reservation-ledger-v1.mjs','tests/multi-pool-reservation-ledger-v1.mjs','tests/multi-pool-retirement-boundary.mjs','verification/multi-pool-trace-oracle.mjs','.github/workflows/multi-pool-ledger-v1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Actual host accounting versus common trace oracle
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git hash-object verification/multi-pool-trace-oracle.mjs)" = '66c31c23ddd8f05f7756c63d5e55c821f0ad235d'
+          node verification/multi-pool-trace-oracle.mjs generate > "$RUNNER_TEMP/cases"
+          node verification/multi-pool-trace-oracle.mjs oracle < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/expected"
+          echo "8a3ced3c671f367e3346c2c00536aa7721f73ec4b9940e5c410edb3541002b1f  $RUNNER_TEMP/expected" | sha256sum --check
+          node tests/multi-pool-reservation-ledger-v1.mjs < "$RUNNER_TEMP/cases" > "$RUNNER_TEMP/actual"
+          cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          node tests/multi-pool-retirement-boundary.mjs src/multi-pool-reservation-ledger-v1.mjs
+          echo MULTIPOOL_JS_PASS histories=164100 transitions=664600

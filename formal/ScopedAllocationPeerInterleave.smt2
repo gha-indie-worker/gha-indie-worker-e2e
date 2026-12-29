@@ -1,0 +1,43 @@
+; Single pool projection of two independent scoped reservations.
+; Serialized ledger actions, trusted synchronous allocation/free reports.
+; Phases: 0 vacant, 1 reserved, 2 backed, 3 release in progress, 4 released.
+; Charge stays held during release in progress. No physical-free or scheduler proof.
+(set-logic QF_LIA)
+(declare-const cap Int)
+(declare-const a Int)
+(declare-const b Int)
+(declare-const used Int)
+(declare-const x Int)
+(declare-const y Int)
+(declare-const op Int)
+(declare-const choose_a Bool)
+(define-fun charge ((p Int) (n Int)) Int (ite (= p 0) 0 n))
+(define-fun inv ((i Int) (j Int) (u Int)) Bool
+ (and (<= 0 i 4) (<= 0 j 4) (= u (+ (charge i a) (charge j b))) (<= 0 u cap)))
+(assert (and (<= 0 cap 18446744073709551615) (<= 1 a 18446744073709551615) (<= 1 b 18446744073709551615) (inv x y used)))
+(define-fun phase () Int (ite choose_a x y))
+(define-fun cost () Int (ite choose_a a b))
+(define-fun book () Bool (and (= op 0) (= phase 0) (<= cost (- cap used))))
+(define-fun back () Bool (and (= op 1) (= phase 1)))
+(define-fun start_free () Bool (and (= op 2) (= phase 2)))
+(define-fun finish_free () Bool (and (= op 3) (= phase 3)))
+(define-fun failed () Bool (and (= op 4) (= phase 1)))
+(define-fun refund () Bool (and (= op 5) (= phase 4)))
+(define-fun next_phase () Int (ite book 1 (ite back 2 (ite start_free 3 (ite (or finish_free failed) 4 (ite refund 0 phase))))))
+(define-fun nx () Int (ite choose_a next_phase x))
+(define-fun ny () Int (ite choose_a y next_phase))
+(define-fun nu () Int (ite book (+ used cost) (ite refund (- used cost) used)))
+; 1-8 inductive obligations.
+(push)(assert (not (inv nx ny nu)))(check-sat)(pop)
+(push)(assert refund)(assert (distinct phase 4))(check-sat)(pop)
+(push)(assert start_free)(assert (distinct nu used))(check-sat)(pop)
+(push)(assert (or finish_free failed))(assert (distinct nu used))(check-sat)(pop)
+(push)(assert (or (and choose_a (distinct ny y)) (and (not choose_a) (distinct nx x))))(check-sat)(pop)
+(push)(assert (not (or book back start_free finish_free failed refund)))(assert (or (distinct nx x) (distinct ny y) (distinct nu used)))(check-sat)(pop)
+(push)(assert (= x 3))(assert (not choose_a))(assert (< nu a))(check-sat)(pop)
+(push)(assert (= y 3))(assert choose_a)(assert (< nu b))(check-sat)(pop)
+; 9-12 witnesses for interleaving and full-capacity cases.
+(push)(assert (= x 3))(assert (not choose_a))(assert book)(assert (= nu cap))(check-sat)(pop)
+(push)(assert (= x 3))(assert (not choose_a))(assert refund)(assert (= nu a))(check-sat)(pop)
+(push)(assert (= x 3))(assert choose_a)(assert (= op 5))(assert (not refund))(check-sat)(pop)
+(push)(assert (= x 4))(assert choose_a)(assert refund)(assert (= used cap))(check-sat)(pop)
