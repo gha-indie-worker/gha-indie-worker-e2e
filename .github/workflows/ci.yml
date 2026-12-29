@@ -3,11 +3,6 @@ name: ci
 on:
   push:
     branches: [main, "feat/**"]
-name: verifier-core
-
-on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -16,6 +11,10 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
 
 jobs:
   test:
@@ -118,14 +117,6 @@ jobs:
           echo "path=$PWD/$lib" >> "$GITHUB_OUTPUT"
       - name: Run strict program in Oreslang polyglot isolate
         run: mvn -B -ntp -Dpolyglot.engine.IsolateLibrary="${{ steps.isolate.outputs.path }}" -DskipTests exec:java -Dexec.args="--strict-isolate --mode=jit --platform=linux examples/together.ores"
-  group: verifier-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  RUSTFLAGS: -Dwarnings
-
-jobs:
   rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
